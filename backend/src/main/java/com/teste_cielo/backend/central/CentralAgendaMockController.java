@@ -38,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/mock/central-convenios")
-@ConditionalOnProperty(prefix = "central.mock", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "central.mock", name = "enabled", havingValue = "true")
 public class CentralAgendaMockController {
     private static final Map<String, Map<String, List<ParcelaExemplo>>> AGENDA_DEMO = Map.of(
             "BEN-001", Map.of(

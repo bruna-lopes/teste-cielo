@@ -26,10 +26,12 @@ services:
   backend:
     <<: *java
     environment:
-      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/portabilidade.db
+      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/portabilidade-demo.db
       CENTRAL_MOCK_ENABLED: "false"
       CENTRAL_BASE_URL: http://central:8080
       CENTRAL_HMAC_SECRET: "${CENTRAL_HMAC_SECRET:-segredo-local-de-demonstracao}"
+      SPRING_PROFILES_ACTIVE: demo
+      SERVER_ADDRESS: 0.0.0.0
     volumes:
       - backend-data:/app/data
     ports:

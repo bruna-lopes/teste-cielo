@@ -28,14 +28,16 @@ public class AcompanhamentoRepository {
     }
 
     @Transactional
-    public void registrar(UUID chave, String hash, String corpo, Solicitacao pedido) {
+    public boolean registrar(UUID chave, String hash, String corpo, Solicitacao pedido, Instant prazoEnvio) {
         int criadas = jdbc.sql("""
-                INSERT INTO solicitacoes_portabilidade (chave_idempotencia, hash_solicitacao, solicitacao_json)
-                VALUES (:chave, :hash, :corpo)
+                INSERT INTO solicitacoes_portabilidade (chave_idempotencia, hash_solicitacao, solicitacao_json,
+                    proximo_envio_em, tentativas_envio)
+                VALUES (:chave, :hash, :corpo, :prazo, 1)
                 ON CONFLICT (chave_idempotencia) DO NOTHING
                 """)
-                .param("chave", chave.toString()).param("hash", hash).param("corpo", corpo).update();
-        if (criadas == 0) return;
+                .param("chave", chave.toString()).param("hash", hash).param("corpo", corpo)
+                .param("prazo", prazoEnvio.toEpochMilli()).update();
+        if (criadas == 0) return false;
 
         for (String parcela : pedido.parcelas()) {
             int reservadas = jdbc.sql("""
@@ -55,29 +57,74 @@ public class AcompanhamentoRepository {
             }
         }
         evento(chave, "SOLICITADA", "Solicitação registrada no backend.");
+        return true;
+    }
+
+    public Optional<Registro> consultarRegistro(UUID chave) {
+        return jdbc.sql("""
+                SELECT hash_solicitacao, protocolo, status, json_extract(solicitacao_json, '$.beneficiarioId') beneficiario
+                FROM solicitacoes_portabilidade WHERE chave_idempotencia = :chave
+                """)
+                .param("chave", chave.toString())
+                .query((rs, row) -> new Registro(rs.getString("hash_solicitacao"), rs.getString("protocolo"),
+                        rs.getString("status"), rs.getString("beneficiario")))
+                .optional();
+    }
+
+    public List<Envio> enviosPendentes(Instant agora) {
+        return jdbc.sql("""
+                SELECT chave_idempotencia, solicitacao_json, tentativas_envio FROM solicitacoes_portabilidade
+                WHERE status = 'ENVIANDO' AND proximo_envio_em <= :agora
+                ORDER BY proximo_envio_em LIMIT 25
+                """)
+                .param("agora", agora.toEpochMilli())
+                .query((rs, row) -> new Envio(UUID.fromString(rs.getString("chave_idempotencia")),
+                        rs.getString("solicitacao_json"), rs.getInt("tentativas_envio")))
+                .list();
+    }
+
+    public boolean reservarEnvio(Envio envio, Instant agora, Instant prazo) {
+        return jdbc.sql("""
+                UPDATE solicitacoes_portabilidade SET proximo_envio_em = :prazo, tentativas_envio = :tentativa
+                WHERE chave_idempotencia = :chave AND status = 'ENVIANDO'
+                  AND tentativas_envio = :anterior AND proximo_envio_em <= :agora
+                """)
+                .param("prazo", prazo.toEpochMilli()).param("tentativa", envio.tentativas() + 1)
+                .param("chave", envio.chave().toString()).param("anterior", envio.tentativas())
+                .param("agora", agora.toEpochMilli()).update() == 1;
     }
 
     @Transactional
     public void aceitar(UUID chave, UUID protocolo) {
         int alteradas = jdbc.sql("""
                 UPDATE solicitacoes_portabilidade SET protocolo = :protocolo, status = 'PENDENTE',
-                    proxima_consulta_em = :agora
-                WHERE chave_idempotencia = :chave AND protocolo IS NULL
+                    proxima_consulta_em = :agora, proximo_envio_em = NULL
+                WHERE chave_idempotencia = :chave AND status = 'ENVIANDO'
                 """)
                 .param("chave", chave.toString()).param("protocolo", protocolo.toString())
                 .param("agora", Instant.now().toEpochMilli()).update();
         if (alteradas == 1) evento(chave, "PROTOCOLO_RECEBIDO", "A Central aceitou o envio (HTTP 202).");
     }
 
-    public void falhaEnvio(UUID chave, int codigo) {
-        jdbc.sql("""
-                INSERT INTO eventos_portabilidade (chave_idempotencia, ocorrido_em, tipo, detalhe)
-                SELECT chave_idempotencia, :agora, 'FALHA_NO_ENVIO', :detalhe
-                FROM solicitacoes_portabilidade WHERE chave_idempotencia = :chave AND status = 'ENVIANDO'
+    @Transactional
+    public void falhaEnvio(UUID chave, int tentativa, int codigo, Instant proxima, String motivo) {
+        int alteradas = jdbc.sql("""
+                UPDATE solicitacoes_portabilidade
+                SET status = :status, proximo_envio_em = :proxima, motivo_rejeicao = :motivo
+                WHERE chave_idempotencia = :chave AND status = 'ENVIANDO' AND tentativas_envio = :tentativa
                 """)
-                .param("chave", chave.toString()).param("agora", Instant.now().toEpochMilli())
-                .param("detalhe", "Envio sem recibo confirmado (HTTP " + codigo + "). Reenvie com a mesma chave.")
+                .param("chave", chave.toString()).param("tentativa", tentativa)
+                .param("status", motivo == null ? "ENVIANDO" : "REJEITADA")
+                .param("proxima", proxima == null ? null : proxima.toEpochMilli(), java.sql.Types.BIGINT)
+                .param("motivo", motivo, java.sql.Types.VARCHAR)
                 .update();
+        if (alteradas == 1) {
+            if (motivo == null) {
+                evento(chave, "FALHA_NO_ENVIO", "Envio sem recibo confirmado (HTTP " + codigo + "). Nova tentativa agendada.");
+            } else {
+                evento(chave, "REJEITADA", motivo);
+            }
+        }
     }
 
     public List<ConsultaPendente> pendentes(Instant agora) {
@@ -154,13 +201,15 @@ public class AcompanhamentoRepository {
                 });
     }
 
-    public List<Resumo> listar() {
+    public List<Resumo> listar(String beneficiario) {
         return jdbc.sql("""
                 SELECT chave_idempotencia, protocolo, status, motivo_rejeicao,
                     json_extract(solicitacao_json, '$.beneficiarioId') beneficiario,
                     json_extract(solicitacao_json, '$.convenioId') convenio
-                FROM solicitacoes_portabilidade ORDER BY rowid DESC
+                FROM solicitacoes_portabilidade
+                WHERE json_extract(solicitacao_json, '$.beneficiarioId') = :beneficiario ORDER BY rowid DESC
                 """)
+                .param("beneficiario", beneficiario)
                 .query((rs, row) -> new Resumo(UUID.fromString(rs.getString("chave_idempotencia")),
                         rs.getString("protocolo"), rs.getString("status"), rs.getString("motivo_rejeicao"),
                         rs.getString("beneficiario"), rs.getString("convenio")))
@@ -168,8 +217,25 @@ public class AcompanhamentoRepository {
     }
 
     @Transactional
-    public Optional<Detalhe> detalhar(UUID chave) {
-        var eventos = jdbc.sql("""
+    public Optional<Detalhe> detalhar(UUID chave, String beneficiario) {
+        return jdbc.sql("""
+                SELECT s.protocolo, s.status, s.motivo_rejeicao,
+                    (SELECT banco || ' / ' || agencia || ' / final ' || substr(conta, -4)
+                     FROM parcelas_portabilidade p WHERE p.chave_idempotencia = s.chave_idempotencia
+                         AND conta IS NOT NULL LIMIT 1) destino
+                FROM solicitacoes_portabilidade s WHERE s.chave_idempotencia = :chave
+                    AND json_extract(s.solicitacao_json, '$.beneficiarioId') = :beneficiario
+                """)
+                .param("chave", chave.toString()).param("beneficiario", beneficiario)
+                .query((rs, row) -> new Detalhe(chave, rs.getString("protocolo"), rs.getString("status"),
+                        rs.getString("motivo_rejeicao"), rs.getString("destino"), List.of()))
+                .optional()
+                .map(detalhe -> new Detalhe(detalhe.id(), detalhe.protocolo(), detalhe.status(),
+                        detalhe.motivoRejeicao(), detalhe.contaAtualizada(), eventos(chave)));
+    }
+
+    private List<Evento> eventos(UUID chave) {
+        return jdbc.sql("""
                 SELECT id, ocorrido_em, tipo, detalhe FROM eventos_portabilidade
                 WHERE chave_idempotencia = :chave ORDER BY id
                 """)
@@ -177,17 +243,6 @@ public class AcompanhamentoRepository {
                 .query((rs, row) -> new Evento(rs.getLong("id"), Instant.ofEpochMilli(rs.getLong("ocorrido_em")),
                         rs.getString("tipo"), rs.getString("detalhe")))
                 .list();
-        return jdbc.sql("""
-                SELECT s.protocolo, s.status, s.motivo_rejeicao,
-                    (SELECT banco || ' / ' || agencia || ' / final ' || substr(conta, -4)
-                     FROM parcelas_portabilidade p WHERE p.chave_idempotencia = s.chave_idempotencia
-                         AND conta IS NOT NULL LIMIT 1) destino
-                FROM solicitacoes_portabilidade s WHERE s.chave_idempotencia = :chave
-                """)
-                .param("chave", chave.toString())
-                .query((rs, row) -> new Detalhe(chave, rs.getString("protocolo"), rs.getString("status"),
-                        rs.getString("motivo_rejeicao"), rs.getString("destino"), eventos))
-                .optional();
     }
 
     private void evento(UUID chave, String tipo, String detalhe) {
@@ -199,6 +254,8 @@ public class AcompanhamentoRepository {
                 .param("tipo", tipo).param("detalhe", detalhe).update();
     }
 
+    public record Registro(String hash, String protocolo, String status, String beneficiario) {}
+    public record Envio(UUID chave, String corpo, int tentativas) {}
     public record ConsultaPendente(UUID chave, UUID protocolo, String solicitacao, int tentativas, long proximaConsultaEm) {}
     public record Resumo(UUID id, String protocolo, String status, String motivoRejeicao, String beneficiarioId, String convenioId) {}
     public record Evento(long id, Instant ocorridoEm, String tipo, String detalhe) {}

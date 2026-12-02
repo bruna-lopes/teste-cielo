@@ -26,7 +26,7 @@ terminal e aguarde o build antes de iniciar a Central.
 ```powershell
 cd backend
 .\mvnw.cmd package
-java -jar target/backend-0.0.1-SNAPSHOT.jar --central.mock.enabled=false
+java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.profiles.active=demo
 ```
 
 **Terminal 2 — Central simulada**
@@ -48,7 +48,7 @@ npm.cmd run dev
 
 No Linux e no macOS, use `npm` no lugar de `npm.cmd`.
 
-1. Abra **http://localhost:3000**. Use o beneficiário `BEN-001` e o **Convênio A**.
+1. Abra **http://localhost:3000**. O painel abre com `BEN-001` e **Convênio A**.
    Em um banco novo, clique em **Consultar agenda** para ver o bloqueio. Marque
    o consentimento e clique em **Registrar autorização**. A tela exibe o ID
    recebido da Central e carrega a agenda. Selecione `P-101` e `P-102` para
@@ -63,10 +63,10 @@ No Linux e no macOS, use `npm` no lugar de `npm.cmd`.
    aparecem como portadas. Em **Histórico**, selecione uma operação para ver
    seus eventos.
 4. Use `Ctrl+C` em cada terminal para parar os serviços. Os arquivos locais
-   `backend/portabilidade.db` e `backend/central.db` preservam os dados.
+   `backend/portabilidade-demo.db` e `backend/central.db` preservam os dados.
 
-Para repetir a demonstração com outro beneficiário, use `BEN-002` no
-**Convênio A**. As parcelas abertas `P-201` e `P-202` totalizam **R$ 275,50**.
+Para repetir a demonstração, selecione `BEN-002` no campo **Beneficiário** e
+use o **Convênio A**. As parcelas abertas `P-201` e `P-202` totalizam **R$ 275,50**.
 A autorização desse beneficiário é independente da registrada para `BEN-001`.
 
 ### Opção com Docker
@@ -108,6 +108,8 @@ para propriedades e execução direta.
 Para testar o fluxo da interface pela API, use `POST /api/autorizacoes` com
 `{"beneficiarioId":"BEN-001","convenioId":"CONV-A"}` e consulte
 `GET /api/beneficiarios/BEN-001/agenda?convenioId=CONV-A`.
+Para chamadas diretas à API, obtenha a credencial do perfil `demo` conforme o
+[README do backend](backend/README.md#testar-a-central-simulada).
 O primeiro registro devolve `201`. Repetir a autorização para o mesmo par
 devolve `200` com o mesmo ID. A consulta sem opt-in devolve `403`.
 
@@ -139,8 +141,9 @@ node --test scripts/teste-integracao.mjs
 No Linux ou macOS, troque `.\mvnw.cmd` por `sh ./mvnw` e `npm.cmd` por `npm`.
 O Maven roda os testes JUnit e gera o JAR. O teste HTTP usa esse mesmo JAR,
 inicia backend e Central em portas livres e trabalha com SQLite temporário.
-Ele cobre opt-in, parcelas elegíveis, HMAC inválido, perda de resposta com
-reenvios concorrentes, falha e reinício durante a consulta, confirmação com
+Ele cobre autenticação, isolamento entre beneficiários, opt-in, parcelas
+elegíveis, HMAC inválido, recuperação automática de resposta perdida após
+reinício, reenvios concorrentes, falha durante a consulta, confirmação com
 atualização da conta e rejeição sem alteração. Os bancos da demonstração
 ficam fora desses testes.
 
@@ -169,10 +172,11 @@ Windows a cada push ou pull request.
    Em um ambiente com várias instâncias e alto volume de escrita, PostgreSQL
    seria uma opção. A restrição única por beneficiário e convênio evita opt-ins
    duplicados. A portabilidade também usa uma chave única nos dois bancos. Se a
-   Central gravar a operação antes de perder a resposta, o reenvio com a mesma
-   chave retorna o protocolo original. Parcelas de uma solicitação ativa ficam
+   Central gravar a operação antes de perder a resposta, o backend repete o
+   envio com a mesma chave e recupera o protocolo original. Parcelas de uma solicitação ativa ficam
    reservadas para evitar que outra operação altere a mesma conta.
-6. **Acompanhamento e auditoria.** Depois do `202`, um job consulta o status
+6. **Acompanhamento e auditoria.** O backend recupera envios sem recibo em
+   segundo plano. Depois de receber o protocolo, um job consulta o status
    assinado na Central. O horário da próxima tentativa fica no SQLite, o que
    permite retomar após reiniciar o backend. O job aplica backoff e respeita
    `Retry-After` enquanto a Central responder que a operação está pendente.
@@ -193,10 +197,9 @@ Windows a cada push ou pull request.
 
 ### O que faria com mais tempo
 
-- Adicionar autenticação, autorização por beneficiário e controle de acesso ao
-  histórico antes de usar dados reais.
-- Automatizar a recuperação de solicitações que perderam a resposta inicial,
-  reutilizando a chave persistida no backend.
+- Integrar um provedor de identidade e usar HTTPS antes de disponibilizar o
+  fluxo fora da demonstração local. O perfil `demo` abre o painel com dados
+  fictícios. Fora desse perfil, a API exige credenciais configuradas por beneficiário.
 - Tornar a consulta distribuída para múltiplas instâncias e migrar para um
   banco servidor se o volume de escrita justificar.
 - Ampliar as verificações de interface com um teste de navegador e tratar

@@ -16,7 +16,7 @@ Na mesma sessão, execute os comandos abaixo a partir da raiz do projeto.
 
 ```powershell
 cd backend
-.\mvnw.cmd '-Dspring-boot.run.arguments=--central.mock.enabled=false' spring-boot:run
+.\mvnw.cmd '-Dspring-boot.run.profiles=demo' spring-boot:run
 ```
 
 Se o Maven Wrapper falhar ao iniciar e você estiver usando o IntelliJ IDEA
@@ -25,7 +25,7 @@ Se o Maven Wrapper falhar ao iniciar e você estiver usando o IntelliJ IDEA
 
 ```powershell
 $maven = 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd'
-& $maven '-Dspring-boot.run.arguments=--central.mock.enabled=false' spring-boot:run
+& $maven '-Dspring-boot.run.profiles=demo' spring-boot:run
 ```
 
 Em outro terminal, na pasta `backend`, inicie a Central com o perfil `central`:
@@ -34,12 +34,25 @@ Em outro terminal, na pasta `backend`, inicie a Central com o perfil `central`:
 .\mvnw.cmd '-Dspring-boot.run.profiles=central' spring-boot:run
 ```
 
-O backend usa a porta `8080` e cria `portabilidade.db`. A Central usa a porta
+O backend de demonstração usa a porta `8080` e cria `portabilidade-demo.db`. A Central usa a porta
 `8081` e cria `central.db`. O Flyway aplica as migrações de
 `portabilidades`, `autorizacoes`, `solicitacoes_portabilidade`,
 `parcelas_portabilidade` e `eventos_portabilidade`.
 Para gravar em outro caminho, configure `SPRING_DATASOURCE_URL`
 com uma URL `jdbc:sqlite:` apontando para um diretório existente.
+
+No perfil `demo`, a interface abre diretamente com `BEN-001` e permite
+selecionar `BEN-002`. O perfil é destinado aos dados fictícios e usa um arquivo
+SQLite separado. O Compose ativa esse perfil na API e publica as portas
+somente no endereço local.
+
+Fora do perfil `demo`, a API autentica as rotas `/api/**` com `Authorization: Bearer <token>`. A
+variável `PORTABILIDADE_ACESSO_TOKENS` recebe pares `beneficiario:token`
+separados por vírgula. Cada token deve ser diferente e ter de 32 a 128
+caracteres entre letras, números, `_` e `-`. Sem essa configuração, as rotas
+da API recusam o acesso. O token limita agenda, opt-in, portabilidades e
+histórico ao beneficiário correspondente. A interface solicita o token ao
+entrar e o mantém em memória até sair ou recarregar a página.
 
 Os UUIDs são armazenados como texto e as datas como inteiros em milissegundos
 desde a época Unix. Os arquivos SQLite são ignorados pelo Git. A troca do
@@ -55,9 +68,11 @@ Para testar o opt-in pela API do backend, rode com os dois processos ativos:
 ```powershell
 $api = 'http://localhost:8080/api'
 $agenda = "$api/beneficiarios/BEN-001/agenda?convenioId=CONV-A"
+$sessao = Invoke-RestMethod -Uri "$api/demo/sessao/BEN-001"
+$auth = @{ Authorization = "Bearer $($sessao.token)" }
 $body = @{ beneficiarioId = 'BEN-001'; convenioId = 'CONV-A' } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "$api/autorizacoes" -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri $agenda
+Invoke-RestMethod -Method Post -Uri "$api/autorizacoes" -Headers $auth -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri $agenda -Headers $auth
 ```
 
 Antes do opt-in para o par beneficiário e convênio, o GET retorna `403`.
@@ -93,7 +108,7 @@ Após autorizar `BEN-001` no `CONV-A`, execute no PowerShell:
 
 ```powershell
 $chave = [guid]::NewGuid().ToString()
-$cabecalhos = @{ 'Idempotency-Key' = $chave }
+$cabecalhos = $auth + @{ 'Idempotency-Key' = $chave }
 $pedido = @{
     beneficiarioId = 'BEN-001'
     convenioId = 'CONV-A'
@@ -106,15 +121,18 @@ Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/portabilidades' `
 ```
 
 O registro retorna `202` com `protocolo` e `status: PENDENTE`. Repita só o
-`Invoke-RestMethod` para manter a chave. A mesma chave com outro conteúdo válido
-retorna `409`. Uma parcela portada ou ausente da agenda retorna `422`.
+`Invoke-RestMethod` para manter a chave. Enquanto o envio estiver em
+recuperação, a repetição pode retornar `503`. Depois que o protocolo for
+gravado, a mesma chave retorna o recibo original. A mesma chave com outro
+conteúdo válido retorna `409`. Uma parcela portada ou ausente da agenda
+retorna `422`.
 
 Para simular a perda da primeira resposta, inicie a Central com o argumento
 `--central.mock.perder-primeira-resposta=true` ou defina
 `CENTRAL_MOCK_PERDER_PRIMEIRA_RESPOSTA=true` antes de subir o Compose. Use uma
-chave nova na primeira tentativa. A Central grava uma vez, a API recebe `504`
-e o reenvio com o mesmo corpo e chave recupera o protocolo. Na interface, mantenha
-a página aberta e reenvie com os mesmos dados para reaproveitar a chave.
+chave nova na primeira tentativa. A Central grava uma vez e a API retorna
+`504`. Acompanhe no histórico. O backend repete o envio com o corpo e a chave
+originais para recuperar o protocolo automaticamente.
 
 O backend e a Central usam HMAC-SHA256 no registro. A assinatura cobre o
 contexto da mensagem, a chave de idempotência e os bytes do corpo HTTP. O backend
@@ -125,14 +143,16 @@ local de demonstração, configure o mesmo `CENTRAL_HMAC_SECRET` nos dois servi�
 
 ```powershell
 $api = 'http://localhost:8080/api'
-Invoke-RestMethod -Uri "$api/portabilidades"
-Invoke-RestMethod -Uri "$api/portabilidades/$chave"
+Invoke-RestMethod -Uri "$api/portabilidades" -Headers $auth
+Invoke-RestMethod -Uri "$api/portabilidades/$chave" -Headers $auth
 ```
 
 O detalhe usa o ID local, que é a chave de idempotência do POST, e mostra o
 protocolo da Central, o status, a conta atualizada com o número mascarado e os
-eventos em ordem. Operações que perderam a resposta inicial aparecem como
-`ENVIANDO` até um reenvio com a mesma chave recuperar o protocolo.
+eventos em ordem. Operações sem recibo aparecem como `ENVIANDO` enquanto o
+backend tenta recuperar o protocolo. O agendamento de envio fica no SQLite e
+é retomado após reiniciar o backend. Rejeições definitivas do envio são
+registradas no histórico e liberam as parcelas.
 
 Para operações que já têm protocolo, o backend agenda a próxima consulta no
 SQLite. O intervalo cresce de 2 até 60 segundos. Em respostas pendentes,
