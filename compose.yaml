@@ -1,0 +1,55 @@
+x-java: &java
+  build: ./backend
+  healthcheck:
+    test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+    interval: 5s
+    timeout: 3s
+    start_period: 20s
+    retries: 12
+
+services:
+  central:
+    <<: *java
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/central.db
+      CENTRAL_MOCK_ENABLED: "true"
+      CENTRAL_MOCK_PERDER_PRIMEIRA_RESPOSTA: "${CENTRAL_MOCK_PERDER_PRIMEIRA_RESPOSTA:-false}"
+      CENTRAL_MOCK_RESULTADO_PORTABILIDADE: "${CENTRAL_MOCK_RESULTADO_PORTABILIDADE:-CONFIRMADA}"
+      CENTRAL_HMAC_SECRET: "${CENTRAL_HMAC_SECRET:-segredo-local-de-demonstracao}"
+      SPRING_PROFILES_ACTIVE: central
+      SERVER_PORT: "8080"
+    volumes:
+      - central-data:/app/data
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  backend:
+    <<: *java
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/portabilidade.db
+      CENTRAL_MOCK_ENABLED: "false"
+      CENTRAL_BASE_URL: http://central:8080
+      CENTRAL_HMAC_SECRET: "${CENTRAL_HMAC_SECRET:-segredo-local-de-demonstracao}"
+    volumes:
+      - backend-data:/app/data
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+      central:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+volumes:
+  backend-data:
+  central-data:

@@ -1,0 +1,206 @@
+# Portabilidade de convênios
+
+Projeto fullstack para simular a portabilidade de parcelas de desconto em folha.
+Nesta etapa, a interface registra a autorização do beneficiário e consulta
+a agenda da Central simulada por meio do backend. Também permite solicitar a
+portabilidade, acompanha a confirmação e exibe a trilha de auditoria. Os dados
+de demonstração são fictícios.
+
+## Executar a partir de um clone
+
+Instale Git, JDK 25 e Node.js 24. O Maven Wrapper e o npm baixam as dependências
+na primeira execução. O SQLite vem com o driver Java, e o Flyway cria as tabelas
+automaticamente. Para configurar o Java no Windows, veja o
+[README do backend](backend/README.md).
+
+```bash
+git clone https://github.com/bruna-lopes/teste-cielo.git
+cd teste-cielo
+```
+
+Abra três terminais na raiz do projeto. Compile o JAR uma vez no primeiro
+terminal e aguarde o build antes de iniciar a Central.
+
+**Terminal 1 — API**
+
+```powershell
+cd backend
+.\mvnw.cmd package
+java -jar target/backend-0.0.1-SNAPSHOT.jar --central.mock.enabled=false
+```
+
+**Terminal 2 — Central simulada**
+
+```powershell
+cd backend
+java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.profiles.active=central
+```
+
+Em Linux ou macOS, use `sh ./mvnw` no lugar de `.\mvnw.cmd`.
+
+**Terminal 3 — frontend**
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+No Linux e no macOS, use `npm` no lugar de `npm.cmd`.
+
+1. Abra **http://localhost:3000**. Use o beneficiário `BEN-001` e o **Convênio A**.
+   Em um banco novo, clique em **Consultar agenda** para ver o bloqueio. Marque
+   o consentimento e clique em **Registrar autorização**. A tela exibe o ID
+   recebido da Central e carrega a agenda. Selecione `P-101` e `P-102` para
+   chegar a **R$ 360,00**. A parcela portada fica desabilitada.
+   Troque para **Convênio B** e consulte para demonstrar que a autorização
+   vale apenas para o convênio selecionado.
+2. No **Convênio A**, selecione as parcelas e preencha a conta fictícia
+   `001`, agência `1234`, conta `56789-0`. Clique em **Solicitar portabilidade**.
+   A tela mostra o protocolo e o status. Aguarde alguns segundos para ver
+   **Confirmada** e o evento **Conta de recebimento atualizada**.
+3. Clique em **Consultar agenda** para conferir que as parcelas confirmadas
+   aparecem como portadas. Em **Histórico**, selecione uma operação para ver
+   seus eventos.
+4. Use `Ctrl+C` em cada terminal para parar os serviços. Os arquivos locais
+   `backend/portabilidade.db` e `backend/central.db` preservam os dados.
+
+Para repetir a demonstração com outro beneficiário, use `BEN-002` no
+**Convênio A**. As parcelas abertas `P-201` e `P-202` totalizam **R$ 275,50**.
+A autorização desse beneficiário é independente da registrada para `BEN-001`.
+
+### Opção com Docker
+
+Com Docker e Compose instalados, execute na raiz:
+
+```bash
+docker compose up --build --wait
+```
+
+As portas são as mesmas da execução direta. Cada processo Java tem seu
+próprio volume SQLite. Use `docker compose ps` para conferir os três serviços,
+`docker compose logs --tail=100 backend central frontend` para diagnóstico
+e `docker compose down` para parar, preservando os volumes.
+
+## Verificar a API e a Central simulada
+
+No PowerShell, use `curl.exe` nos exemplos abaixo se `curl` for um alias da máquina.
+
+```bash
+curl -i http://localhost:3000/api/health
+curl -i -X POST http://localhost:8081/mock/central-convenios/portabilidades
+```
+
+O primeiro comando passa pelo proxy do Vite ou do Nginx e consulta o Actuator
+no backend.
+O segundo retorna `202`, um protocolo e o cabeçalho `Location`.
+Copie o caminho retornado e consulte:
+
+```bash
+curl -i http://localhost:8081/mock/central-convenios/portabilidades/SEU_PROTOCOLO
+```
+
+A resposta é `PENDENTE` durante o atraso padrão de cinco segundos e depois
+`CONFIRMADA`. Acrescente `?falha=REJEICAO` ou `?falha=TIMEOUT` ao POST
+para reproduzir os demais cenários. Veja o [README do backend](backend/README.md)
+para propriedades e execução direta.
+
+Para testar o fluxo da interface pela API, use `POST /api/autorizacoes` com
+`{"beneficiarioId":"BEN-001","convenioId":"CONV-A"}` e consulte
+`GET /api/beneficiarios/BEN-001/agenda?convenioId=CONV-A`.
+O primeiro registro devolve `201`. Repetir a autorização para o mesmo par
+devolve `200` com o mesmo ID. A consulta sem opt-in devolve `403`.
+
+Para registrar uma portabilidade pela API após o opt-in, use `POST /api/portabilidades`
+com um UUID no cabeçalho `Idempotency-Key`. O [README do backend](backend/README.md)
+tem um exemplo executável e os passos para simular a perda da primeira resposta.
+
+Para demonstrar rejeição, reinicie apenas a Central com
+`--central.mock.resultado-portabilidade=REJEITADA` e solicite uma nova operação
+com uma parcela disponível. No Compose, defina
+`CENTRAL_MOCK_RESULTADO_PORTABILIDADE=REJEITADA` e recrie o serviço `central`.
+O histórico mostra o motivo da rejeição e a conta da parcela fica sem alteração.
+
+## Testes e validação
+
+Com JDK 25 e Node.js 24 disponíveis, rode a partir da raiz no PowerShell:
+
+```powershell
+Push-Location backend
+.\mvnw.cmd package
+Pop-Location
+Push-Location frontend
+npm.cmd ci
+npm.cmd run build
+Pop-Location
+node --test scripts/teste-integracao.mjs
+```
+
+No Linux ou macOS, troque `.\mvnw.cmd` por `sh ./mvnw` e `npm.cmd` por `npm`.
+O Maven roda os testes JUnit e gera o JAR. O teste HTTP usa esse mesmo JAR,
+inicia backend e Central em portas livres e trabalha com SQLite temporário.
+Ele cobre opt-in, parcelas elegíveis, HMAC inválido, perda de resposta com
+reenvios concorrentes, falha e reinício durante a consulta, confirmação com
+atualização da conta e rejeição sem alteração. Os bancos da demonstração
+ficam fora desses testes.
+
+O GitHub Actions está configurado para repetir o build e os testes em Linux e
+Windows a cada push ou pull request.
+
+## Arquitetura para a entrevista
+
+1. **Docker Compose.** As ferramentas de compilação ficam nos contêineres.
+   A imagem Java usa Maven e JDK 25 para rodar os testes e empacotar o JAR.
+   A imagem web usa Node 24, `npm ci` e o lockfile para compilar o React.
+2. **Frontend → proxy → backend.** O Vite faz o proxy de `/api/` no modo local.
+   No Compose, o Nginx serve o build do React e faz o proxy. O navegador usa a
+   mesma origem para a página e a API nos dois modos.
+3. **Backend e Central.** Os dois processos partem do mesmo código Java nesta
+   etapa. A variável `CENTRAL_MOCK_ENABLED` ativa as rotas do mock no serviço
+   `central`. O backend usa `RestClient` e seu destino é configurável por
+   `CENTRAL_BASE_URL`. A Central verifica o consentimento no SQLite antes de
+   devolver parcelas. No registro de portabilidade, o backend assina a solicitação
+   e verifica a assinatura do recibo com HMAC-SHA256.
+4. **Banco e inicialização.** O SQLite roda dentro de cada processo Java e
+   persiste em arquivo. O Flyway prepara as tabelas na inicialização. Com Compose,
+   o frontend aguarda os serviços Java ficarem saudáveis pelo Actuator.
+5. **Decisões e limites.** O SQLite reduz os pré-requisitos para a avaliação.
+   Cada arquivo aceita um escritor por vez, o que atende à demonstração local.
+   Em um ambiente com várias instâncias e alto volume de escrita, PostgreSQL
+   seria uma opção. A restrição única por beneficiário e convênio evita opt-ins
+   duplicados. A portabilidade também usa uma chave única nos dois bancos. Se a
+   Central gravar a operação antes de perder a resposta, o reenvio com a mesma
+   chave retorna o protocolo original. Parcelas de uma solicitação ativa ficam
+   reservadas para evitar que outra operação altere a mesma conta.
+6. **Acompanhamento e auditoria.** Depois do `202`, um job consulta o status
+   assinado na Central. O horário da próxima tentativa fica no SQLite, o que
+   permite retomar após reiniciar o backend. O job aplica backoff e respeita
+   `Retry-After` enquanto a Central responder que a operação está pendente.
+   Na confirmação, grava o status, a conta das parcelas e os eventos na mesma
+   transação. Em caso de rejeição, registra o motivo e libera as parcelas
+   para uma nova solicitação. A interface atualiza o histórico periodicamente.
+
+### Bibliotecas e ferramentas
+
+| Tecnologia | Uso no projeto |
+| --- | --- |
+| Spring Boot MVC, Actuator e `RestClient` | Endpoints HTTP, verificação de saúde e comunicação com a Central. |
+| Spring JDBC, SQLite JDBC e Flyway | Repositórios SQL, persistência local e migrações versionadas. |
+| Java Cryptography Architecture | HMAC-SHA256 para o registro da portabilidade e a consulta do status. |
+| React, TypeScript e Vite | Interface, verificação estática de tipos e proxy da API no desenvolvimento. |
+| JUnit, AssertJ e `node:test` | Testes Java e validação HTTP com processos e bancos reais. |
+| Docker Compose e Nginx | Empacotamento opcional e serviço dos arquivos do frontend. |
+
+### O que faria com mais tempo
+
+- Adicionar autenticação, autorização por beneficiário e controle de acesso ao
+  histórico antes de usar dados reais.
+- Automatizar a recuperação de solicitações que perderam a resposta inicial,
+  reutilizando a chave persistida no backend.
+- Tornar a consulta distribuída para múltiplas instâncias e migrar para um
+  banco servidor se o volume de escrita justificar.
+- Ampliar as verificações de interface com um teste de navegador e tratar
+  gestão e rotação do segredo HMAC em ambiente de produção.
+
+[Uso de IA e decisões do agente](docs/uso-de-ia.md) ·
+[Referência visual da interface](docs/mockup-frontend.png)

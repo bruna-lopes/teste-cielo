@@ -1,0 +1,47 @@
+name: Validação
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-e-testes:
+    name: Build e testes (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Empacotar backend e executar JUnit (Linux)
+        if: runner.os == 'Linux'
+        working-directory: backend
+        run: sh ./mvnw --batch-mode package
+      - name: Empacotar backend e executar JUnit (Windows)
+        if: runner.os == 'Windows'
+        working-directory: backend
+        run: .\mvnw.cmd --batch-mode package
+      - name: Instalar dependências e compilar frontend
+        working-directory: frontend
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+      - name: Testar fluxo via HTTP
+        run: node --test scripts/teste-integracao.mjs

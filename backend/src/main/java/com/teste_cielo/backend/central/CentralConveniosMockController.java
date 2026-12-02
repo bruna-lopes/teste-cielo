@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
 @RestController
+@ConditionalOnProperty(prefix = "central.mock", name = "enabled", havingValue = "true", matchIfMissing = true)
 @RequestMapping(CentralConveniosMockController.CAMINHO)
 public class CentralConveniosMockController {
     static final String CAMINHO = "/mock/central-convenios/portabilidades";
