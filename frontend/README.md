@@ -14,3 +14,12 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Type checking
 
 Run `npm run typecheck` to check the TypeScript sources. `npm run build` checks types before building the application with Vite.
+
+## Testes unitários
+
+Na pasta `frontend`, rode `npm test` para executar a suíte uma vez ou
+`npm run test:watch` para acompanhar alterações. Os testes ficam junto dos
+componentes, hooks e serviços. As chamadas HTTP são simuladas, então a suíte
+roda sem iniciar o backend ou a Central.
+
+Use Node.js 24.15 ou posterior na linha 24, ou Node.js 26 ou superior.

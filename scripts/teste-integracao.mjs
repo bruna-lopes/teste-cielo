@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { access, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,6 +11,7 @@ import { setTimeout as aguardar } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const jar = fileURLToPath(new URL('../backend/target/backend-0.0.1-SNAPSHOT.jar', import.meta.url))
+const segredoCentral = 'segredo-so-do-teste'
 const java = process.env.JAVA_HOME
   ? join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java')
   : 'java'
@@ -28,7 +29,7 @@ async function ate(condicao, descricao, limiteMs = 35_000) {
 async function iniciar(ambiente, nome, ...configuracao) {
   const processo = spawn(java, [
     '-jar', jar, '--server.port=0', '--server.address=127.0.0.1',
-    '--spring.main.banner-mode=off', '--central.hmac-secret=segredo-so-do-teste',
+    '--spring.main.banner-mode=off', `--central.hmac-secret=${segredoCentral}`,
     `--spring.datasource.url=jdbc:sqlite:${join(ambiente.pasta, `${nome}.db`)}`,
     ...configuracao,
   ], { cwd: ambiente.pasta, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
@@ -65,13 +66,15 @@ async function parar(processo) {
   await encerrado
 }
 
-async function requisitar(url, { status, corpo, chave, assinatura }) {
+async function requisitar(url, { status, corpo, chave, assinatura, token, requisicaoId }) {
   const resposta = await fetch(url, {
     method: corpo === undefined ? 'GET' : 'POST',
     headers: {
       ...(corpo !== undefined && { 'Content-Type': 'application/json' }),
       ...(chave && { 'Idempotency-Key': chave }),
       ...(assinatura && { 'X-Central-Signature': assinatura }),
+      ...(requisicaoId && { 'X-Central-Request-Id': requisicaoId }),
+      ...(token && { Authorization: `Bearer ${token}` }),
     },
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
     signal: AbortSignal.timeout(8000),
@@ -91,6 +94,10 @@ const pedido = (convenioId, ...parcelas) => ({
 
 const agenda = (convenioId) => `/beneficiarios/BEN-001/agenda?convenioId=${convenioId}`
 const optIn = (convenioId) => ({ beneficiarioId: 'BEN-001', convenioId })
+
+function assinarCentral(operacao, id, corpo) {
+  return createHmac('sha256', segredoCentral).update(`${operacao}\n${id}\n`).update(corpo).digest('hex')
+}
 
 function consultarBanco(ambiente, nome, sql) {
   const db = new DatabaseSync(join(ambiente.pasta, `${nome}.db`), { readOnly: true })
@@ -116,13 +123,44 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
   })
 
   const primeiraCentral = await iniciar(ambiente, 'central', '--spring.profiles.active=central',
-    '--central.mock.atraso-confirmacao-ms=12000', '--central.mock.perder-primeira-resposta=true')
-  let backend = await iniciar(ambiente, 'backend', '--spring.profiles.active=default',
-    '--central.mock.enabled=false', `--central.base-url=${primeiraCentral.url}`, '--portabilidade.poll.tick-ms=200')
-  const api = (rota, opcoes) => requisitar(`${backend.url}/api${rota}`, opcoes)
+    '--central.mock.atraso-confirmacao-ms=24000', '--central.mock.atraso-primeiro-recibo-ms=6000')
+  const tokenA = randomUUID()
+  const tokenB = randomUUID()
+  const iniciarBackend = (urlCentral, ...configuracao) => iniciar(ambiente, 'backend',
+    '--central.mock.enabled=false', `--central.base-url=${urlCentral}`, '--portabilidade.poll.tick-ms=200',
+    `--portabilidade.acesso.tokens=BEN-001:${tokenA},BEN-002:${tokenB}`, ...configuracao)
+  let backend = await iniciarBackend(primeiraCentral.url, '--portabilidade.envio.tick-ms=60000')
+  const api = (rota, opcoes) => requisitar(`${backend.url}/api${rota}`, { token: tokenA, ...opcoes })
   const detalhe = (chave) => api(`/portabilidades/${chave}`, { status: 200 })
   const chave = randomUUID()
   const solicitacao = pedido('CONV-A', 'P-102', 'P-101')
+
+  await t.test('exige um token válido e valida o beneficiário em consultas e escritas', async () => {
+    await api('/demo/sessao/BEN-001', { status: 401, token: null })
+    await api('/demo/sessao/BEN-001', { status: 404 })
+    await api('/portabilidades', { status: 401, token: null })
+    await api('/portabilidades', { status: 401, token: randomUUID(), corpo: solicitacao, chave })
+    assert.deepEqual(await api('/sessao', { status: 200, token: tokenB }), { beneficiarioId: 'BEN-002' })
+    await api(agenda('CONV-A'), { status: 403, token: tokenB })
+    await api('/autorizacoes', { status: 403, token: tokenB, corpo: optIn('CONV-A') })
+    await api('/portabilidades', { status: 403, token: tokenB, corpo: solicitacao, chave })
+  })
+
+  await t.test('abre sessões para os dois beneficiários somente no perfil de demonstração', async () => {
+    const demo = await iniciar(ambiente, 'demo', '--spring.profiles.active=demo')
+    const apiDemo = (rota, opcoes) => requisitar(`${demo.url}/api${rota}`, opcoes)
+    try {
+      for (const beneficiarioId of ['BEN-001', 'BEN-002']) {
+        const sessao = await apiDemo(`/demo/sessao/${beneficiarioId}`, { status: 200 })
+        assert.equal(sessao.beneficiarioId, beneficiarioId)
+        assert.deepEqual(await apiDemo('/sessao', { status: 200, token: sessao.token }), { beneficiarioId })
+      }
+      await apiDemo('/demo/sessao/BEN-003', { status: 404 })
+      await apiDemo('/portabilidades', { status: 401 })
+    } finally {
+      await parar(demo.processo)
+    }
+  })
 
   await t.test('exige opt-in, parcela elegível e assinatura válida', async () => {
     await api(agenda('CONV-A'), { status: 403 })
@@ -132,18 +170,36 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
     assert.equal(repetida.id, criada.id)
     await api(agenda('CONV-B'), { status: 403 })
     await api('/portabilidades', { status: 422, corpo: pedido('CONV-A', 'P-104'), chave })
+    const centralUrl = `${primeiraCentral.url}/mock/central-convenios`
+    const requisicaoId = randomUUID()
+    const assinar = (operacao, corpo) => assinarCentral(operacao, requisicaoId, JSON.stringify(corpo))
+    await requisitar(`${centralUrl}/autorizacoes`, {
+      status: 401, corpo: optIn('CONV-B'), requisicaoId,
+      assinatura: assinar('POST /mock/central-convenios/autorizacoes', optIn('CONV-A')),
+    })
+    await requisitar(`${centralUrl}${agenda('CONV-A')}`, {
+      status: 401, requisicaoId,
+      assinatura: assinar('GET /mock/central-convenios/beneficiarios/{beneficiarioId}/agenda', optIn('CONV-B')),
+    })
     await requisitar(`${primeiraCentral.url}/mock/central-convenios/operacoes-portabilidade`, {
       status: 401, corpo: solicitacao, chave, assinatura: '0'.repeat(64),
     })
   })
 
-  await t.test('recupera resposta perdida com reenvios concorrentes sem duplicar', async () => {
+  await t.test('recupera o protocolo após timeout real e reinício sem reenvio do cliente', async () => {
+    const inicio = performance.now()
     await api('/portabilidades', { status: 504, corpo: solicitacao, chave })
+    assert.ok(performance.now() - inicio >= 2500, 'O cliente deve aguardar o próprio timeout.')
     const aguardando = await detalhe(chave)
     assert.equal(aguardando.status, 'ENVIANDO')
     assert.equal(aguardando.protocolo, null)
-    assert.ok(aguardando.eventos.some((evento) => evento.tipo === 'FALHA_NO_ENVIO'))
+    assert.ok(aguardando.eventos.some((evento) => evento.tipo === 'FALHA_NO_ENVIO' && evento.detalhe.includes('HTTP 504')))
     const [central] = consultarBanco(ambiente, 'central', 'SELECT protocolo FROM portabilidades')
+    await api('/portabilidades', { status: 503, corpo: solicitacao, chave })
+    await parar(backend.processo)
+    backend = await iniciarBackend(primeiraCentral.url, '--portabilidade.envio.tick-ms=200')
+    await ate(async () => (await detalhe(chave)).protocolo === central.protocolo,
+      'O backend não recuperou o protocolo automaticamente.')
     const reenvios = [
       solicitacao, pedido('CONV-A', 'P-101', 'P-102'), solicitacao, solicitacao,
     ]
@@ -153,6 +209,11 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
     assert.equal(consultarBanco(ambiente, 'backend', 'SELECT protocolo FROM solicitacoes_portabilidade').length, 1)
     await api('/portabilidades', { status: 409, corpo: pedido('CONV-A', 'P-101'), chave })
     await api('/portabilidades', { status: 409, corpo: solicitacao, chave: randomUUID() })
+    assert.deepEqual(await api('/portabilidades', { status: 200, token: tokenB }), [])
+    await api(`/portabilidades/${chave}`, { status: 404, token: tokenB })
+    await api('/portabilidades', {
+      status: 404, token: tokenB, corpo: { ...pedido('CONV-A', 'P-201'), beneficiarioId: 'BEN-002' }, chave,
+    })
     const parcelas = await api(agenda('CONV-A'), { status: 200 })
     assert.equal(parcelas.find((parcela) => parcela.parcelaId === 'P-101').status, 'EM_PORTABILIDADE')
   })
@@ -166,8 +227,7 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
 
     const central = await iniciar(ambiente, 'central', '--spring.profiles.active=central',
       '--central.mock.atraso-confirmacao-ms=1500', '--central.mock.resultado-portabilidade=REJEITADA')
-    backend = await iniciar(ambiente, 'backend', '--spring.profiles.active=default',
-      '--central.mock.enabled=false', `--central.base-url=${central.url}`, '--portabilidade.poll.tick-ms=200')
+    backend = await iniciarBackend(central.url)
     const confirmada = await ate(async () => {
       const operacao = await detalhe(chave)
       return operacao.status === 'CONFIRMADA' && operacao
