@@ -1,0 +1,67 @@
+.layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.conteudo {
+  width: 100%;
+  max-width: 1550px;
+  padding: clamp(20px, 3vw, 48px);
+}
+
+.cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.demo {
+  color: #4f6078;
+  font-size: .875rem;
+}
+
+.areaOperacao {
+  display: grid;
+  grid-template-columns: minmax(0, 1.73fr) minmax(0, 1fr);
+  gap: 20px;
+}
+
+.colunaAgenda {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+
+@media (max-width: 1250px) {
+  .layout {
+    grid-template-columns: 192px minmax(0, 1fr);
+  }
+
+  .areaOperacao {
+    grid-template-columns: minmax(0, 1fr) minmax(255px, .53fr);
+  }
+
+  .conteudo {
+    padding: 24px;
+  }
+}
+
+@media (max-width: 1050px) {
+  .areaOperacao {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conteudo {
+    padding: 18px 14px;
+  }
+}

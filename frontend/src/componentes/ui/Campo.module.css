@@ -1,0 +1,25 @@
+.campo {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: .9rem;
+  font-weight: 600;
+}
+
+.controle {
+  width: 100%;
+  min-height: 43px;
+  padding: 8px 11px;
+  border: 1px solid #aebcd1;
+  border-radius: 7px;
+  background: #fff;
+  color: #152641;
+}
+
+.controle::placeholder {
+  color: #627086;
+}
+
+.compacto {
+  min-height: auto;
+}

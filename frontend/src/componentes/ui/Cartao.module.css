@@ -1,0 +1,19 @@
+.cartao {
+  background: #fff;
+  border: 1px solid #c3cee1;
+  border-radius: 13px;
+  padding: 22px;
+}
+
+.tituloSecao {
+  margin: 0 0 18px;
+  font-size: 1.4rem;
+  line-height: 1.25;
+  letter-spacing: -.02em;
+}
+
+@media (max-width: 1250px) {
+  .cartao {
+    padding: 16px;
+  }
+}

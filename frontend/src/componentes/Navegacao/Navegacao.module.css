@@ -1,0 +1,59 @@
+.sidebar {
+  background: #0a2045;
+  color: #fff;
+  padding: 27px 16px;
+}
+
+.marca {
+  font-size: 1.55rem;
+  font-weight: 750;
+  margin: 0 10px 30px;
+}
+
+.menu {
+  display: grid;
+  gap: 8px;
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  text-align: left;
+  font-weight: 600;
+}
+
+.menu button span {
+  width: 20px;
+  text-align: center;
+  font-size: 1.2rem;
+}
+
+.menu button:hover {
+  background: #173761;
+}
+
+.menu button[aria-current] {
+  background: #0948ea;
+}
+
+@media (max-width: 680px) {
+  .sidebar {
+    padding: 14px 16px;
+  }
+
+  .marca {
+    margin: 0 0 10px;
+    font-size: 1.25rem;
+  }
+
+  .menu {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}

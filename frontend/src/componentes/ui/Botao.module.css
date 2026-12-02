@@ -1,0 +1,35 @@
+.primario {
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #0948ea;
+  color: #fff;
+  font-weight: 700;
+}
+
+.primario:hover:not(:disabled) {
+  background: #063bc5;
+}
+
+.primario:disabled {
+  background: #e3e9f2;
+  color: #50617b;
+}
+
+.secundario {
+  padding: 10px 14px;
+  border: 1px solid #aebcd1;
+  border-radius: 8px;
+  background: #fff;
+  color: #0a3ab4;
+  font-weight: 650;
+}
+
+.secundario:hover:not(:disabled) {
+  background: #eef3fd;
+}
+
+.larguraTotal {
+  width: 100%;
+  margin-top: 14px;
+}

@@ -1,0 +1,30 @@
+.campos {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.dadosConta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 17px;
+}
+
+.resumo {
+  display: grid;
+  gap: 4px;
+  margin-top: 23px;
+  padding-top: 18px;
+  border-top: 1px solid #d9e1ee;
+  color: #42526a;
+}
+
+.resumo strong {
+  color: #0948ea;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -.04em;
+  font-variant-numeric: tabular-nums;
+}
