@@ -37,11 +37,12 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: backend
         run: .\mvnw.cmd --batch-mode package
-      - name: Instalar dependências e compilar frontend
+      - name: Compilar frontend e executar testes unitários
         working-directory: frontend
         shell: bash
         run: |
           npm ci
           npm run build
+          npm test
       - name: Testar fluxo via HTTP
         run: node --test scripts/teste-integracao.mjs

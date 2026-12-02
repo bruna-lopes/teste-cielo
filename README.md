@@ -8,7 +8,8 @@ de demonstração são fictícios.
 
 ## Executar a partir de um clone
 
-Instale Git, JDK 25 e Node.js 24. O Maven Wrapper e o npm baixam as dependências
+Instale Git, JDK 25 e Node.js 24 atualizado (24.15 ou posterior na linha 24).
+O Maven Wrapper e o npm baixam as dependências
 na primeira execução. O SQLite vem com o driver Java, e o Flyway cria as tabelas
 automaticamente. Para configurar o Java no Windows, veja o
 [README do backend](backend/README.md).
@@ -93,7 +94,7 @@ curl -i -X POST http://localhost:8081/mock/central-convenios/portabilidades
 
 O primeiro comando passa pelo proxy do Vite ou do Nginx e consulta o Actuator
 no backend.
-O segundo retorna `202`, um protocolo e o cabeçalho `Location`.
+O segundo usa a rota de diagnóstico da Central. Ela retorna `202`, um protocolo e o cabeçalho `Location`.
 Copie o caminho retornado e consulte:
 
 ```bash
@@ -115,7 +116,11 @@ devolve `200` com o mesmo ID. A consulta sem opt-in devolve `403`.
 
 Para registrar uma portabilidade pela API após o opt-in, use `POST /api/portabilidades`
 com um UUID no cabeçalho `Idempotency-Key`. O [README do backend](backend/README.md)
-tem um exemplo executável e os passos para simular a perda da primeira resposta.
+tem um exemplo executável. Para demonstrar um timeout no fluxo da interface,
+inicie a Central com `--central.mock.atraso-primeiro-recibo-ms=6000` ou use
+`CENTRAL_MOCK_ATRASO_PRIMEIRO_RECIBO_MS=6000` no Compose. A Central grava a
+operação e atrasa o primeiro recibo. A API retorna `504` ao atingir seu limite
+de três segundos e recupera o protocolo automaticamente. Acompanhe em **Histórico**.
 
 Para demonstrar rejeição, reinicie apenas a Central com
 `--central.mock.resultado-portabilidade=REJEITADA` e solicite uma nova operação
@@ -125,7 +130,7 @@ O histórico mostra o motivo da rejeição e a conta da parcela fica sem altera�
 
 ## Testes e validação
 
-Com JDK 25 e Node.js 24 disponíveis, rode a partir da raiz no PowerShell:
+Com JDK 25 e Node.js 24.15 ou posterior na linha 24, rode a partir da raiz no PowerShell:
 
 ```powershell
 Push-Location backend
@@ -134,6 +139,7 @@ Pop-Location
 Push-Location frontend
 npm.cmd ci
 npm.cmd run build
+npm.cmd test
 Pop-Location
 node --test scripts/teste-integracao.mjs
 ```
@@ -142,7 +148,7 @@ No Linux ou macOS, troque `.\mvnw.cmd` por `sh ./mvnw` e `npm.cmd` por `npm`.
 O Maven roda os testes JUnit e gera o JAR. O teste HTTP usa esse mesmo JAR,
 inicia backend e Central em portas livres e trabalha com SQLite temporário.
 Ele cobre autenticação, isolamento entre beneficiários, opt-in, parcelas
-elegíveis, HMAC inválido, recuperação automática de resposta perdida após
+elegíveis, HMAC inválido, recuperação automática após timeout real e
 reinício, reenvios concorrentes, falha durante a consulta, confirmação com
 atualização da conta e rejeição sem alteração. Os bancos da demonstração
 ficam fora desses testes.
@@ -162,8 +168,9 @@ Windows a cada push ou pull request.
    etapa. A variável `CENTRAL_MOCK_ENABLED` ativa as rotas do mock no serviço
    `central`. O backend usa `RestClient` e seu destino é configurável por
    `CENTRAL_BASE_URL`. A Central verifica o consentimento no SQLite antes de
-   devolver parcelas. No registro de portabilidade, o backend assina a solicitação
-   e verifica a assinatura do recibo com HMAC-SHA256.
+   devolver parcelas. O HMAC-SHA256 protege o opt-in, a consulta da agenda e os
+   pedidos, recibos e resultados do fluxo de portabilidade. Na agenda, a
+   assinatura também cobre os identificadores do beneficiário e do convênio.
 4. **Banco e inicialização.** O SQLite roda dentro de cada processo Java e
    persiste em arquivo. O Flyway prepara as tabelas na inicialização. Com Compose,
    o frontend aguarda os serviços Java ficarem saudáveis pelo Actuator.
@@ -190,9 +197,11 @@ Windows a cada push ou pull request.
 | --- | --- |
 | Spring Boot MVC, Actuator e `RestClient` | Endpoints HTTP, verificação de saúde e comunicação com a Central. |
 | Spring JDBC, SQLite JDBC e Flyway | Repositórios SQL, persistência local e migrações versionadas. |
-| Java Cryptography Architecture | HMAC-SHA256 para o registro da portabilidade e a consulta do status. |
+| Java Cryptography Architecture | HMAC-SHA256 com as primitivas criptográficas do JDK. |
+| Spring Security | Autenticação Bearer e isolamento das operações por beneficiário. |
 | React, TypeScript e Vite | Interface, verificação estática de tipos e proxy da API no desenvolvimento. |
 | JUnit, AssertJ e `node:test` | Testes Java e validação HTTP com processos e bancos reais. |
+| Vitest, React Testing Library e jsdom | Testam componentes, hooks e serviços do frontend em um DOM simulado, com a API isolada. |
 | Docker Compose e Nginx | Empacotamento opcional e serviço dos arquivos do frontend. |
 
 ### O que faria com mais tempo

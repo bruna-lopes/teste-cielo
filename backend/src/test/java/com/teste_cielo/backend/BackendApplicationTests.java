@@ -1,20 +1,23 @@
 package com.teste_cielo.backend;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 
 import com.teste_cielo.backend.central.CentralConveniosMockController;
+import com.teste_cielo.backend.agenda.AgendaContrato;
 import com.teste_cielo.backend.agenda.AgendaContrato.Parcela;
 import com.teste_cielo.backend.agenda.AgendaContrato.SolicitacaoOptIn;
 import com.teste_cielo.backend.central.CentralAgendaMockController;
 import com.teste_cielo.backend.central.CentralConveniosMockController.Falha;
 import com.teste_cielo.backend.central.CentralConveniosMockController.Situacao;
 import com.teste_cielo.backend.central.CentralConveniosMockController.Status;
+import com.teste_cielo.backend.portabilidade.AssinaturaCentral;
+import com.teste_cielo.backend.portabilidade.PortabilidadeContrato;
 import org.junit.jupiter.api.Test;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,7 +29,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
 		"central.mock.enabled=true",
@@ -51,6 +55,12 @@ class BackendApplicationTests {
 
 	@Autowired
 	private JdbcClient jdbc;
+
+	@Autowired
+	private AssinaturaCentral hmac;
+
+	@Autowired
+	private ObjectMapper json;
 
 	@Test
 	void contextLoads() {
@@ -81,24 +91,42 @@ class BackendApplicationTests {
 
 	@Test
 	void liberaSomenteOConvenioAutorizadoEReaproveitaAIdentificacao() {
-		verificarAgendaBloqueada("CONV-A");
+		assertThat(consultarAgenda("CONV-A").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 		var solicitacao = new SolicitacaoOptIn("BEN-001", "CONV-A");
-		var primeira = agenda.autorizar(solicitacao);
-		var repetida = agenda.autorizar(solicitacao);
+		var primeira = autorizar(solicitacao);
+		var repetida = autorizar(solicitacao);
 
 		assertThat(primeira.getStatusCode()).isEqualTo(HttpStatus.CREATED);
 		assertThat(repetida.getStatusCode()).isEqualTo(HttpStatus.OK);
 		assertThat(repetida.getBody()).isEqualTo(primeira.getBody());
-		assertThat(agenda.consultarAgenda("BEN-001", "CONV-A"))
+		var liberada = consultarAgenda("CONV-A");
+		assertThat(json.readValue(liberada.getBody(), new TypeReference<List<Parcela>>() {}))
 				.extracting(Parcela::parcelaId)
 				.containsExactly("P-101", "P-102", "P-104");
-		verificarAgendaBloqueada("CONV-B");
+		assertThat(consultarAgenda("CONV-B").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 	}
 
-	private void verificarAgendaBloqueada(String convenio) {
-		assertThatThrownBy(() -> agenda.consultarAgenda("BEN-001", convenio))
-				.isInstanceOfSatisfying(ResponseStatusException.class,
-						erro -> assertThat(erro.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+	private ResponseEntity<byte[]> autorizar(SolicitacaoOptIn solicitacao) {
+		UUID id = UUID.randomUUID();
+		byte[] corpo = json.writeValueAsBytes(solicitacao);
+		var resposta = agenda.autorizar(id, hmac.assinar(AgendaContrato.OPT_IN, id, corpo), corpo);
+		verificarAssinatura(resposta, AgendaContrato.OPT_IN, id);
+		return resposta;
+	}
+
+	private ResponseEntity<byte[]> consultarAgenda(String convenio) {
+		UUID id = UUID.randomUUID();
+		byte[] identificacao = json.writeValueAsBytes(new SolicitacaoOptIn("BEN-001", convenio));
+		var resposta = agenda.consultarAgenda("BEN-001", convenio, id,
+				hmac.assinar(AgendaContrato.AGENDA, id, identificacao));
+		verificarAssinatura(resposta, AgendaContrato.AGENDA, id);
+		return resposta;
+	}
+
+	private void verificarAssinatura(ResponseEntity<byte[]> resposta, String operacao, UUID id) {
+		String contexto = AgendaContrato.contextoResposta(operacao, resposta.getStatusCode().value());
+		assertThat(hmac.verificar(contexto, id, resposta.getBody(),
+				resposta.getHeaders().getFirst(PortabilidadeContrato.ASSINATURA))).isTrue();
 	}
 
 	@Test

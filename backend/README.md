@@ -80,7 +80,7 @@ Repetir o POST devolve o ID previamente registrado. O backend chama a Central
 em `http://127.0.0.1:8081` por padrão. Para mudar o endereço, defina
 `CENTRAL_BASE_URL`.
 
-Para testar o protocolo de portabilidade diretamente na Central:
+Para testar a rota de diagnóstico do protocolo diretamente na Central:
 
 ```powershell
 $url = 'http://localhost:8081/mock/central-convenios/portabilidades'
@@ -100,7 +100,8 @@ protocolo continua consultável após reiniciar a Central.
 | `?falha=TIMEOUT` | Aguarda 10 segundos e retorna HTTP 504 se o cliente ainda estiver aguardando. Nenhum protocolo é gravado. |
 
 Os tempos podem ser configurados com `central.mock.atraso-confirmacao-ms` e
-`central.mock.timeout-ms`.
+`central.mock.timeout-ms`. A API usa `/mock/central-convenios/operacoes-portabilidade`
+para as operações da interface.
 
 ## Registrar uma portabilidade pela API
 
@@ -134,10 +135,21 @@ chave nova na primeira tentativa. A Central grava uma vez e a API retorna
 `504`. Acompanhe no histórico. O backend repete o envio com o corpo e a chave
 originais para recuperar o protocolo automaticamente.
 
-O backend e a Central usam HMAC-SHA256 no registro. A assinatura cobre o
-contexto da mensagem, a chave de idempotência e os bytes do corpo HTTP. O backend
-verifica o recibo assinado antes de gravar o protocolo. Para substituir o segredo
-local de demonstração, configure o mesmo `CENTRAL_HMAC_SECRET` nos dois serviços.
+Para provocar um timeout do cliente HTTP, inicie a Central com
+`--central.mock.atraso-primeiro-recibo-ms=6000` ou defina
+`CENTRAL_MOCK_ATRASO_PRIMEIRO_RECIBO_MS=6000` no Compose. Use uma parcela disponível
+e mantenha `CENTRAL_MOCK_PERDER_PRIMEIRA_RESPOSTA=false` para usar o atraso.
+A Central grava a solicitação antes de atrasar o recibo. A API atinge o timeout
+de três segundos, registra a falha e recupera o protocolo em segundo plano.
+
+O opt-in e a agenda usam `X-Central-Request-Id` para vincular cada resposta à
+sua requisição. O HMAC-SHA256 cobre o contexto da operação e o corpo do opt-in.
+Na consulta da agenda, cobre o JSON com beneficiário e convênio obtidos da URL.
+As respostas dessas rotas incluem o status HTTP e o corpo no cálculo da assinatura.
+No fluxo de portabilidade, o envio e o recibo usam a chave de idempotência, e a
+consulta de status usa o protocolo. `X-Central-Signature` carrega a assinatura.
+Para substituir o segredo local de demonstração, configure o mesmo
+`CENTRAL_HMAC_SECRET` nos dois serviços.
 
 ## Consultar o acompanhamento e a trilha
 

@@ -6,7 +6,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
+import com.teste_cielo.backend.agenda.AgendaContrato;
 import com.teste_cielo.backend.agenda.AgendaContrato.Autorizacao;
 import com.teste_cielo.backend.agenda.AgendaContrato.Parcela;
 import com.teste_cielo.backend.agenda.AgendaContrato.SolicitacaoOptIn;
@@ -37,7 +41,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
-@RequestMapping("/mock/central-convenios")
+@RequestMapping(AgendaContrato.BASE_CENTRAL)
 @ConditionalOnProperty(prefix = "central.mock", name = "enabled", havingValue = "true")
 public class CentralAgendaMockController {
     private static final Map<String, Map<String, List<ParcelaExemplo>>> AGENDA_DEMO = Map.of(
@@ -58,12 +62,14 @@ public class CentralAgendaMockController {
     private final AssinaturaCentral hmac;
     private final ObjectMapper json;
     private final long atrasoConfirmacao;
+    private final long atrasoPrimeiroRecibo;
     private final boolean perderPrimeiraResposta;
     private final Status resultadoPortabilidade;
 
     public CentralAgendaMockController(JdbcClient jdbc, PortabilidadeRepository portabilidades, AssinaturaCentral hmac,
                                        ObjectMapper json,
                                        @Value("${central.mock.atraso-confirmacao-ms:5000}") long atrasoConfirmacao,
+                                       @Value("${central.mock.atraso-primeiro-recibo-ms:0}") long atrasoPrimeiroRecibo,
                                        @Value("${central.mock.perder-primeira-resposta:false}") boolean perderPrimeiraResposta,
                                        @Value("${central.mock.resultado-portabilidade:CONFIRMADA}") Status resultadoPortabilidade) {
         this.jdbc = jdbc;
@@ -71,6 +77,10 @@ public class CentralAgendaMockController {
         this.hmac = hmac;
         this.json = json;
         this.atrasoConfirmacao = atrasoConfirmacao;
+        if (atrasoPrimeiroRecibo < 0) {
+            throw new IllegalArgumentException("O atraso do primeiro recibo deve ser não negativo.");
+        }
+        this.atrasoPrimeiroRecibo = atrasoPrimeiroRecibo;
         this.perderPrimeiraResposta = perderPrimeiraResposta;
         if (resultadoPortabilidade == Status.PENDENTE) {
             throw new IllegalArgumentException("Configure CONFIRMADA ou REJEITADA para o resultado da portabilidade.");
@@ -79,7 +89,7 @@ public class CentralAgendaMockController {
     }
 
     @PostMapping(value = "/operacoes-portabilidade", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<byte[]> registrarPortabilidade(@RequestHeader(PortabilidadeContrato.IDEMPOTENCIA) UUID chave,
+    public CompletableFuture<ResponseEntity<byte[]>> registrarPortabilidade(@RequestHeader(PortabilidadeContrato.IDEMPOTENCIA) UUID chave,
             @RequestHeader(value = PortabilidadeContrato.ASSINATURA, required = false) String assinatura,
             @RequestBody byte[] corpo) {
         if (!hmac.verificar(PortabilidadeContrato.ENVIO, chave, corpo, assinatura)) {
@@ -93,13 +103,14 @@ public class CentralAgendaMockController {
         }
         String hash = AssinaturaCentral.hash(json.writeValueAsBytes(pedido));
         var registro = portabilidades.consultarRegistro(chave);
+        boolean gravada = false;
         if (registro.isEmpty()) {
-            PortabilidadeContrato.exigirParcelasElegiveis(consultarAgenda(pedido.beneficiarioId(), pedido.convenioId()), pedido);
+            PortabilidadeContrato.exigirParcelasElegiveis(consultarParcelas(pedido.beneficiarioId(), pedido.convenioId()), pedido);
             Instant agora = Instant.now();
-            boolean gravada = portabilidades.registrarComChave(chave, hash, UUID.randomUUID(), agora,
+            gravada = portabilidades.registrarComChave(chave, hash, UUID.randomUUID(), agora,
                     agora.plusMillis(atrasoConfirmacao), resultadoPortabilidade);
             if (gravada && perderPrimeiraResposta) {
-                return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
+                return CompletableFuture.completedFuture(ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build());
             }
             registro = portabilidades.consultarRegistro(chave);
         }
@@ -108,9 +119,14 @@ public class CentralAgendaMockController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A chave já foi usada para outra solicitação.");
         }
         byte[] recibo = json.writeValueAsBytes(new Recibo(aceita.protocolo()));
-        return ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON)
+        var resposta = ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON)
                 .header(PortabilidadeContrato.ASSINATURA, hmac.assinar(PortabilidadeContrato.ACEITE, chave, recibo))
                 .body(recibo);
+        if (gravada && atrasoPrimeiroRecibo > 0) {
+            return CompletableFuture.supplyAsync(() -> resposta,
+                    CompletableFuture.delayedExecutor(atrasoPrimeiroRecibo, TimeUnit.MILLISECONDS));
+        }
+        return CompletableFuture.completedFuture(resposta);
     }
 
     @GetMapping("/operacoes-portabilidade/{protocolo}")
@@ -129,8 +145,26 @@ public class CentralAgendaMockController {
         return resposta.body(corpo);
     }
 
-    @PostMapping("/autorizacoes")
-    public ResponseEntity<Autorizacao> autorizar(@RequestBody SolicitacaoOptIn solicitacao) {
+    @PostMapping(value = AgendaContrato.CAMINHO_AUTORIZACOES, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<byte[]> autorizar(@RequestHeader(value = AgendaContrato.REQUISICAO_ID, required = false) UUID id,
+            @RequestHeader(value = PortabilidadeContrato.ASSINATURA, required = false) String assinatura,
+            @RequestBody byte[] corpo) {
+        exigirAssinatura(AgendaContrato.OPT_IN, id, corpo, assinatura);
+        return responderAgenda(AgendaContrato.OPT_IN, id, () -> {
+            SolicitacaoOptIn solicitacao;
+            try {
+                solicitacao = json.readValue(corpo, SolicitacaoOptIn.class);
+            } catch (JacksonException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Solicitação inválida.", e);
+            }
+            if (solicitacao == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe a solicitação.");
+            }
+            return registrarAutorizacao(solicitacao);
+        });
+    }
+
+    private ResponseEntity<Autorizacao> registrarAutorizacao(SolicitacaoOptIn solicitacao) {
         String beneficiarioId = solicitacao.beneficiarioId();
         String convenioId = solicitacao.convenioId();
         buscarParcelasDemo(beneficiarioId, convenioId);
@@ -151,9 +185,37 @@ public class CentralAgendaMockController {
         return ResponseEntity.status(status).body(new Autorizacao(autorizadoId, beneficiarioId, convenioId));
     }
 
-    @GetMapping("/beneficiarios/{beneficiarioId}/agenda")
-    public List<Parcela> consultarAgenda(@PathVariable("beneficiarioId") String beneficiarioId,
-                                        @RequestParam("convenioId") String convenioId) {
+    @GetMapping(AgendaContrato.CAMINHO_AGENDA)
+    public ResponseEntity<byte[]> consultarAgenda(@PathVariable("beneficiarioId") String beneficiarioId,
+            @RequestParam("convenioId") String convenioId,
+            @RequestHeader(value = AgendaContrato.REQUISICAO_ID, required = false) UUID id,
+            @RequestHeader(value = PortabilidadeContrato.ASSINATURA, required = false) String assinatura) {
+        byte[] identificacao = json.writeValueAsBytes(new SolicitacaoOptIn(beneficiarioId, convenioId));
+        exigirAssinatura(AgendaContrato.AGENDA, id, identificacao, assinatura);
+        return responderAgenda(AgendaContrato.AGENDA, id, () -> ResponseEntity.ok(consultarParcelas(beneficiarioId, convenioId)));
+    }
+
+    private void exigirAssinatura(String operacao, UUID id, byte[] corpo, String assinatura) {
+        if (id == null || !hmac.verificar(operacao, id, corpo, assinatura)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Assinatura inválida.");
+        }
+    }
+
+    private ResponseEntity<byte[]> responderAgenda(String operacao, UUID id, Supplier<ResponseEntity<?>> executar) {
+        ResponseEntity<?> resposta;
+        try {
+            resposta = executar.get();
+        } catch (ResponseStatusException e) {
+            resposta = ResponseEntity.status(e.getStatusCode()).body(Map.of("mensagem", e.getReason()));
+        }
+        byte[] corpo = json.writeValueAsBytes(resposta.getBody());
+        String contexto = AgendaContrato.contextoResposta(operacao, resposta.getStatusCode().value());
+        return ResponseEntity.status(resposta.getStatusCode()).contentType(MediaType.APPLICATION_JSON)
+                .header(PortabilidadeContrato.ASSINATURA, hmac.assinar(contexto, id, corpo))
+                .body(corpo);
+    }
+
+    private List<Parcela> consultarParcelas(String beneficiarioId, String convenioId) {
         var parcelas = buscarParcelasDemo(beneficiarioId, convenioId);
         consultaAutorizacao(beneficiarioId, convenioId);
         LocalDate hoje = LocalDate.now();
