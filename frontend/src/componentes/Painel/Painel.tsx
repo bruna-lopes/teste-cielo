@@ -12,20 +12,19 @@ import estilos from './Painel.module.css'
 
 type Props = {
   sessao: Sessao
-  sair?: () => void
-  trocarBeneficiario?: (beneficiarioId: string) => Promise<void>
+  trocarBeneficiario: (beneficiarioId: string) => Promise<void>
   trocando: boolean
   erroAcesso: string
 }
 
-export function Painel({ sessao, sair, trocarBeneficiario, trocando, erroAcesso }: Props) {
+export function Painel({ sessao, trocarBeneficiario, trocando, erroAcesso }: Props) {
   const [aba, setAba] = useState<Aba>('nova')
   const dados = usePortabilidade(sessao)
   const bloqueado = dados.enviando || trocando
 
   return (
     <div className={estilos.layout}>
-      <Navegacao aba={aba} selecionarAba={setAba} sair={sair} />
+      <Navegacao aba={aba} selecionarAba={setAba} />
       <main className={estilos.conteudo}>
         <header className={estilos.cabecalho}>
           <h1>{aba === 'nova' ? 'Nova portabilidade' : 'Histórico'}</h1>

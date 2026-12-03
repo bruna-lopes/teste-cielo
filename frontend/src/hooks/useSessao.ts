@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
-import { mensagemDaFalha } from '../servico/http'
-import { autenticar, consultarDemonstracao } from '../servico/sessao'
+import { consultarDemonstracao } from '../servico/sessao'
 import type { Sessao } from '../servico/sessao'
 
 type EstadoSessao =
   | { modo: 'carregando' }
   | { modo: 'indisponivel' }
-  | { modo: 'protegido' }
-  | { modo: 'autenticado'; sessao: Sessao }
+  | { modo: 'sem-demonstracao' }
   | { modo: 'demo'; sessao: Sessao }
 
 export function useSessao() {
@@ -22,7 +20,7 @@ export function useSessao() {
       try {
         const sessao = await consultarDemonstracao('BEN-001', abort.signal)
         if (abort.signal.aborted) return
-        setEstado(sessao ? { modo: 'demo', sessao } : { modo: 'protegido' })
+        setEstado(sessao ? { modo: 'demo', sessao } : { modo: 'sem-demonstracao' })
       } catch {
         if (!abort.signal.aborted) setEstado({ modo: 'indisponivel' })
       }
@@ -30,19 +28,6 @@ export function useSessao() {
     void iniciar()
     return () => abort.abort()
   }, [tentativa])
-
-  async function entrar(token: string) {
-    setOcupado(true)
-    setErro('')
-    try {
-      const sessao = await autenticar(token)
-      setEstado({ modo: 'autenticado', sessao })
-    } catch (falha) {
-      setErro(mensagemDaFalha(falha, 'Não foi possível acessar a API.'))
-    } finally {
-      setOcupado(false)
-    }
-  }
 
   async function trocarBeneficiario(beneficiarioId: string) {
     setOcupado(true)
@@ -58,14 +43,10 @@ export function useSessao() {
     }
   }
 
-  function sair() {
-    setEstado({ modo: 'protegido' })
-  }
-
   function tentarNovamente() {
     setEstado({ modo: 'carregando' })
     setTentativa((valor) => valor + 1)
   }
 
-  return { estado, ocupado, erro, entrar, trocarBeneficiario, sair, tentarNovamente }
+  return { estado, ocupado, erro, trocarBeneficiario, tentarNovamente }
 }

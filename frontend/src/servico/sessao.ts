@@ -13,8 +13,3 @@ export async function consultarDemonstracao(beneficiarioId: string, signal?: Abo
     throw falha
   }
 }
-
-export async function autenticar(token: string): Promise<Sessao> {
-  const identidade = await requisitar<{ beneficiarioId: string }>('/api/sessao', undefined, token)
-  return { ...identidade, token }
-}

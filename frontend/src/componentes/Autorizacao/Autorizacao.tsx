@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react'
 import { Botao } from '../ui/Botao'
-import { CampoSelecao, CampoTexto } from '../ui/Campo'
+import { CampoSelecao } from '../ui/Campo'
 import { Cartao } from '../ui/Cartao'
 import { Checkbox } from '../ui/Checkbox'
 import { Mensagem } from '../ui/Mensagem'
@@ -9,7 +9,7 @@ import estilos from './Autorizacao.module.css'
 
 type Props = {
   beneficiarioId: string
-  trocarBeneficiario?: (beneficiarioId: string) => Promise<void>
+  trocarBeneficiario: (beneficiarioId: string) => Promise<void>
   convenio: string
   trocarConvenio: (convenio: string) => void
   consentimento: boolean
@@ -36,13 +36,11 @@ export function Autorizacao({
       <form onSubmit={registrar}>
         <fieldset className={estilos.campos} disabled={carregando || bloqueado}>
           <div className={estilos.identificacao}>
-            {trocarBeneficiario ? (
-              <CampoSelecao rotulo="Beneficiário" value={beneficiarioId}
-                onChange={(event) => void trocarBeneficiario(event.target.value)}>
-                <option value="BEN-001">BEN-001</option>
-                <option value="BEN-002">BEN-002</option>
-              </CampoSelecao>
-            ) : <CampoTexto rotulo="Beneficiário" value={beneficiarioId} readOnly />}
+            <CampoSelecao rotulo="Beneficiário" value={beneficiarioId}
+              onChange={(event) => void trocarBeneficiario(event.target.value)}>
+              <option value="BEN-001">BEN-001</option>
+              <option value="BEN-002">BEN-002</option>
+            </CampoSelecao>
             <CampoSelecao rotulo="Convênio" value={convenio} onChange={(event) => trocarConvenio(event.target.value)}>
               <option value="CONV-A">Convênio A</option>
               <option value="CONV-B">Convênio B</option>

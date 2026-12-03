@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { consultarAgenda, registrarAutorizacao } from './agenda'
 import { ErroApi, mensagemDaFalha } from './http'
 import { consultarOperacao, listarOperacoes, solicitarPortabilidade } from './portabilidade'
-import { autenticar, consultarDemonstracao } from './sessao'
+import { consultarDemonstracao } from './sessao'
 
 const fetchApi = vi.fn<typeof fetch>()
 
@@ -35,7 +35,7 @@ describe('serviços do frontend', () => {
     expect(headers.has('Authorization')).toBe(false)
   })
 
-  it.each([401, 403, 404])('usa o acesso protegido quando a rota de demonstração retorna %i', async (status) => {
+  it.each([401, 403, 404])('identifica que a sessão de demonstração está indisponível quando a rota retorna %i', async (status) => {
     fetchApi.mockResolvedValue(new Response(null, { status }))
 
     await expect(consultarDemonstracao('BEN-001')).resolves.toBeNull()
@@ -45,16 +45,6 @@ describe('serviços do frontend', () => {
     fetchApi.mockResolvedValue(new Response(null, { status: 503 }))
 
     await expect(consultarDemonstracao('BEN-001')).rejects.toMatchObject({ status: 503 })
-  })
-
-  it('autentica com Bearer e combina a identidade da resposta com o token em memória', async () => {
-    fetchApi.mockResolvedValue(Response.json({ beneficiarioId: 'BEN-001' }))
-
-    await expect(autenticar('token-teste')).resolves.toEqual({ beneficiarioId: 'BEN-001', token: 'token-teste' })
-
-    const { caminho, headers } = requisicao()
-    expect(caminho).toBe('/api/sessao')
-    expect(headers.get('Authorization')).toBe('Bearer token-teste')
   })
 
   it('registra a autorização em JSON e consulta a agenda com os parâmetros codificados', async () => {

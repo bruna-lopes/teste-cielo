@@ -1,32 +1,23 @@
-import { Acesso } from './componentes/Acesso/Acesso'
+import { InicioDemonstracao } from './componentes/InicioDemonstracao/InicioDemonstracao'
 import { Painel } from './componentes/Painel/Painel'
 import { useSessao } from './hooks/useSessao'
 
 export default function App() {
-  const { estado, ocupado, erro, entrar, trocarBeneficiario, sair, tentarNovamente } = useSessao()
+  const { estado, ocupado, erro, trocarBeneficiario, tentarNovamente } = useSessao()
 
-  if (estado.modo === 'demo' || estado.modo === 'autenticado') {
-    const { modo, sessao } = estado
+  if (estado.modo === 'demo') {
+    const { sessao } = estado
 
     return (
       <Painel
         key={sessao.beneficiarioId}
         sessao={sessao}
-        sair={modo === 'autenticado' ? sair : undefined}
-        trocarBeneficiario={modo === 'demo' ? trocarBeneficiario : undefined}
+        trocarBeneficiario={trocarBeneficiario}
         trocando={ocupado}
         erroAcesso={erro}
       />
     )
   }
 
-  return (
-    <Acesso
-      modo={estado.modo}
-      ocupado={ocupado}
-      erro={erro}
-      entrar={entrar}
-      tentarNovamente={tentarNovamente}
-    />
-  )
+  return <InicioDemonstracao modo={estado.modo} tentarNovamente={tentarNovamente} />
 }
