@@ -34,7 +34,9 @@ class SegurancaApi {
         return semSessao(http)
                 .authorizeHttpRequests(acesso -> {
                     acesso.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                            .requestMatchers("/actuator/health").permitAll();
+                            .requestMatchers("/actuator/health").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
+                                    "/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/swagger-config").permitAll();
                     if (demonstracao.getIfAvailable() != null) {
                         acesso.requestMatchers(HttpMethod.GET, SessaoContrato.CAMINHO_DEMO).permitAll();
                     }
@@ -56,7 +58,6 @@ class SegurancaApi {
     }
 
     private HttpSecurity semSessao(HttpSecurity http) {
-        // A API recebe o token explicitamente no Authorization e nunca autentica por cookie.
         return http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sessao -> sessao.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
     }

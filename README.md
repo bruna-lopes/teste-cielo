@@ -100,6 +100,18 @@ próprio volume SQLite. Use `docker compose ps` para conferir os três serviços
 `docker compose logs --tail=100 backend central frontend` para diagnóstico
 e `docker compose down` para parar, preservando os volumes.
 
+## Documentação da API (Swagger)
+
+Com o backend em execução, abra o [Swagger UI](http://localhost:8080/swagger-ui.html)
+para consultar e testar as rotas. A [especificação OpenAPI](http://localhost:8080/v3/api-docs)
+também está disponível em JSON.
+
+No perfil `demo`, execute `GET /api/demo/sessao/{beneficiario}` no Swagger com
+`BEN-001`. Copie o valor de `token` da resposta e cole em **Authorize**, sem
+incluir o prefixo `Bearer`. Em seguida, teste `GET /api/sessao` para conferir
+qual beneficiário está autenticado. Fora do perfil `demo`, use um dos tokens
+configurados para a API.
+
 ## Verificar a API e a Central simulada
 
 No PowerShell, use `curl.exe` nos exemplos abaixo se `curl` for um alias da máquina.

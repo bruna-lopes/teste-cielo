@@ -146,7 +146,7 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
     await api('/portabilidades', { status: 403, token: tokenB, corpo: solicitacao, chave })
   })
 
-  await t.test('abre sessões para os dois beneficiários somente no perfil de demonstração', async () => {
+  await t.test('abre sessões para os dois beneficiários somente no perfil de demonstração', async (t) => {
     const demo = await iniciar(ambiente, 'demo', '--spring.profiles.active=demo')
     const apiDemo = (rota, opcoes) => requisitar(`${demo.url}/api${rota}`, opcoes)
     try {
@@ -157,6 +157,21 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
       }
       await apiDemo('/demo/sessao/BEN-003', { status: 404 })
       await apiDemo('/portabilidades', { status: 401 })
+
+      await t.test('publica o Swagger da API com autenticação Bearer', async () => {
+        const pagina = await fetch(`${demo.url}/swagger-ui.html`, { signal: AbortSignal.timeout(8000) })
+        assert.equal(pagina.status, 200)
+        assert.match(await pagina.text(), /Swagger UI/)
+        const configuracao = await requisitar(`${demo.url}/v3/api-docs/swagger-config`, { status: 200 })
+        assert.equal(configuracao.url, '/v3/api-docs')
+        const especificacao = await requisitar(`${demo.url}/v3/api-docs`, { status: 200 })
+        assert.equal(especificacao.components.securitySchemes.bearerAuth.scheme, 'bearer')
+        assert.deepEqual(especificacao.security, [{ bearerAuth: [] }])
+        assert.deepEqual(especificacao.paths['/api/demo/sessao/{beneficiario}'].get.security, [])
+        assert.ok(especificacao.paths['/api/portabilidades'].post)
+        assert.ok(Object.keys(especificacao.paths).every((rota) => rota.startsWith('/api/')))
+        await requisitar(`${primeiraCentral.url}/v3/api-docs`, { status: 403 })
+      })
     } finally {
       await parar(demo.processo)
     }

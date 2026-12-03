@@ -217,7 +217,6 @@ class BackendApplicationTests {
 		});
 		assertThat(dados.situacoesDasParcelas("BEN-002", "CONV-A")).containsEntry("P-201", StatusParcela.EM_PORTABILIDADE);
 
-		// Mesmo com outra falha, a reconciliação mantém a reserva e não duplica eventos.
 		tornarConsultaElegivel(chave);
 		acompanhamento.consultarPendentes();
 		var emReconciliacao = dados.detalhar(chave, "BEN-002").orElseThrow();
