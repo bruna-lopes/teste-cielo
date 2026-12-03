@@ -158,6 +158,13 @@ Windows a cada push ou pull request.
 
 ## Arquitetura para a entrevista
 
+No backend, os pacotes `controller` recebem requisições e montam respostas HTTP.
+Os casos de uso ficam em `service`, as regras de portabilidade ficam em
+`dominio` e os formatos de entrada e saída ficam em `contrato`. Os serviços
+dependem das interfaces em `service.porta`. O pacote `infra` implementa as
+integrações com HTTP, JSON e SQLite e aciona o acompanhamento agendado. O
+pacote `config` conecta as implementações aos serviços com Spring.
+
 1. **Docker Compose.** As ferramentas de compilação ficam nos contêineres.
    A imagem Java usa Maven e JDK 25 para rodar os testes e empacotar o JAR.
    A imagem web usa Node 24, `npm ci` e o lockfile para compilar o React.
@@ -174,14 +181,12 @@ Windows a cada push ou pull request.
 4. **Banco e inicialização.** O SQLite roda dentro de cada processo Java e
    persiste em arquivo. O Flyway prepara as tabelas na inicialização. Com Compose,
    o frontend aguarda os serviços Java ficarem saudáveis pelo Actuator.
-5. **Decisões e limites.** O SQLite reduz os pré-requisitos para a avaliação.
-   Cada arquivo aceita um escritor por vez, o que atende à demonstração local.
-   Em um ambiente com várias instâncias e alto volume de escrita, PostgreSQL
-   seria uma opção. A restrição única por beneficiário e convênio evita opt-ins
-   duplicados. A portabilidade também usa uma chave única nos dois bancos. Se a
-   Central gravar a operação antes de perder a resposta, o backend repete o
-   envio com a mesma chave e recupera o protocolo original. Parcelas de uma solicitação ativa ficam
-   reservadas para evitar que outra operação altere a mesma conta.
+5. **Idempotência e reserva de parcelas.** A restrição única por beneficiário e
+   convênio evita opt-ins duplicados. A portabilidade também usa uma chave única
+   nos dois bancos. Se a Central gravar a operação antes de perder a resposta, o
+   backend repete o envio com a mesma chave e recupera o protocolo original.
+   Parcelas de uma solicitação ativa ficam reservadas para evitar que outra
+   operação altere a mesma conta.
 6. **Acompanhamento e auditoria.** O backend recupera envios sem recibo em
    segundo plano. Depois de receber o protocolo, um job consulta o status
    assinado na Central. O horário da próxima tentativa fica no SQLite, o que
@@ -193,16 +198,25 @@ Windows a cada push ou pull request.
 
 ### Bibliotecas e ferramentas
 
-| Tecnologia | Uso no projeto |
-| --- | --- |
-| Spring Boot MVC, Actuator e `RestClient` | Endpoints HTTP, verificação de saúde e comunicação com a Central. |
-| Spring JDBC, SQLite JDBC e Flyway | Repositórios SQL, persistência local e migrações versionadas. |
-| Java Cryptography Architecture | HMAC-SHA256 com as primitivas criptográficas do JDK. |
-| Spring Security | Autenticação Bearer e isolamento das operações por beneficiário. |
-| React, TypeScript e Vite | Interface, verificação estática de tipos e proxy da API no desenvolvimento. |
-| JUnit, AssertJ e `node:test` | Testes Java e validação HTTP com processos e bancos reais. |
-| Vitest, React Testing Library e jsdom | Testam componentes, hooks e serviços do frontend em um DOM simulado, com a API isolada. |
-| Docker Compose e Nginx | Empacotamento opcional e serviço dos arquivos do frontend. |
+| Tecnologia | Uso no projeto | Por que foi escolhida |
+| --- | --- | --- |
+| Spring Boot MVC, Actuator e `RestClient` | Endpoints HTTP, checagem de saúde e chamadas à Central. | A mesma stack oferece roteamento, checagem de saúde pronta para o Compose e um cliente HTTP com timeouts configuráveis. |
+| Spring JDBC, SQLite JDBC e Flyway | Repositórios SQL, banco local e migrações. | O Spring JDBC permite escrever explicitamente o SQL de reserva e idempotência. O driver SQLite dispensa um servidor de banco, e o Flyway aplica as migrações versionadas na inicialização. |
+| Spring Security | Autenticação Bearer da API. | Centraliza a validação do token e entrega aos controllers a identidade que delimita o acesso aos dados de cada beneficiário. |
+| Java Cryptography Architecture | Assinaturas HMAC-SHA256. | A implementação do JDK permite assinar e validar mensagens com a mesma primitiva nos dois processos Java. |
+| React, TypeScript e Vite | Interface, tipagem e servidor de desenvolvimento. | Os componentes React organizam o formulário, a agenda e o histórico. O TypeScript verifica os contratos usados pela interface, e o proxy do Vite mantém as chamadas à API na mesma origem durante o desenvolvimento. |
+| JUnit, AssertJ e `node:test` | Testes Java e testes de integração HTTP. | JUnit e AssertJ permitem verificar regras e persistência em Java. O executor nativo do Node reaproveita a infraestrutura do projeto para testar os dois processos Java por HTTP com bancos temporários. |
+| Vitest, React Testing Library e jsdom | Testes de componentes, hooks e serviços do frontend. | O Vitest reutiliza a configuração do Vite, e a Testing Library permite testar interações com a interface em um DOM simulado pelo jsdom. |
+| Docker Compose e Nginx | Execução opcional em contêineres e serviço do frontend compilado. | O Compose reúne os três serviços em um comando, com verificações de saúde e volumes. O Nginx serve os arquivos estáticos e encaminha `/api`, mantendo frontend e API na mesma origem. |
+
+### Trade-offs considerados
+
+| Decisão | Benefício | Custo ou limite |
+| --- | --- | --- |
+| SQLite separado por serviço | Facilita a execução local e mantém os estados da API e da Central independentes. | Cada arquivo aceita um escritor por vez. Um banco como PostgreSQL seria uma opção para múltiplas instâncias e maior volume de escrita. |
+| Central simulada em outro processo, com o mesmo JAR | Permite reiniciar a Central sozinha e reproduzir atrasos e falhas de rede por HTTP, com um único projeto para compilar. | A execução exige dois processos Java, portas e bancos separados. O mock cobre os cenários configurados com dados fictícios. |
+| Consultas periódicas com agendamento persistido | O backend recupera envios sem recibo e retoma o acompanhamento após reiniciar. | Há tráfego de consulta enquanto a operação está pendente, e a confirmação aparece após a próxima consulta. O backoff e o `Retry-After` limitam a frequência. |
+| HMAC com segredo compartilhado | Permite verificar a autenticidade e a integridade das mensagens trocadas entre os serviços. | Os dois serviços precisam manter o segredo sincronizado, inclusive durante uma rotação em produção. |
 
 ### O que faria com mais tempo
 

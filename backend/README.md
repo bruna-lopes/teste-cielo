@@ -1,5 +1,12 @@
 # Backend de portabilidade
 
+## Executar no IntelliJ
+
+Abra a pasta `backend` como projeto Maven no IntelliJ, selecione o JDK 25 e
+execute **Central simulada** e **API - Demo** nas configurações de execução.
+Elas ativam os perfis `central` e `demo`, respectivamente. Inicie o frontend
+conforme o [README principal](../README.md#executar-a-partir-de-um-clone).
+
 ## Executar o backend com SQLite
 
 Use um JDK 25, conforme a versão definida no `pom.xml`. No PowerShell, aponte
@@ -51,8 +58,8 @@ variável `PORTABILIDADE_ACESSO_TOKENS` recebe pares `beneficiario:token`
 separados por vírgula. Cada token deve ser diferente e ter de 32 a 128
 caracteres entre letras, números, `_` e `-`. Sem essa configuração, as rotas
 da API recusam o acesso. O token limita agenda, opt-in, portabilidades e
-histórico ao beneficiário correspondente. A interface solicita o token ao
-entrar e o mantém em memória até sair ou recarregar a página.
+histórico ao beneficiário correspondente. O painel web usa o perfil `demo` e
+obtém a credencial de demonstração automaticamente.
 
 Os UUIDs são armazenados como texto e as datas como inteiros em milissegundos
 desde a época Unix. Os arquivos SQLite são ignorados pelo Git. A troca do

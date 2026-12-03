@@ -8,23 +8,23 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
-import com.teste_cielo.backend.central.CentralConveniosMockController;
-import com.teste_cielo.backend.agenda.AgendaContrato;
-import com.teste_cielo.backend.agenda.AgendaContrato.Parcela;
-import com.teste_cielo.backend.agenda.AgendaContrato.SolicitacaoOptIn;
-import com.teste_cielo.backend.central.CentralAgendaMockController;
-import com.teste_cielo.backend.central.CentralConveniosMockController.Falha;
-import com.teste_cielo.backend.central.CentralConveniosMockController.Situacao;
-import com.teste_cielo.backend.central.CentralConveniosMockController.Status;
-import com.teste_cielo.backend.portabilidade.AssinaturaCentral;
-import com.teste_cielo.backend.portabilidade.PortabilidadeContrato;
-import org.junit.jupiter.api.Test;
+import com.teste_cielo.backend.contrato.AgendaContrato.Parcela;
+import com.teste_cielo.backend.contrato.AgendaContrato.SolicitacaoOptIn;
+import com.teste_cielo.backend.contrato.CentralHttpContrato;
+import com.teste_cielo.backend.contrato.DiagnosticoCentralContrato.Falha;
+import com.teste_cielo.backend.contrato.DiagnosticoCentralContrato.Resultado;
+import com.teste_cielo.backend.contrato.PortabilidadeContrato.Situacao;
+import com.teste_cielo.backend.controller.CentralAgendaMockController;
+import com.teste_cielo.backend.controller.CentralConveniosMockController;
+import com.teste_cielo.backend.infra.central.AssinaturaCentral;
+
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -109,8 +109,8 @@ class BackendApplicationTests {
 	private ResponseEntity<byte[]> autorizar(SolicitacaoOptIn solicitacao) {
 		UUID id = UUID.randomUUID();
 		byte[] corpo = json.writeValueAsBytes(solicitacao);
-		var resposta = agenda.autorizar(id, hmac.assinar(AgendaContrato.OPT_IN, id, corpo), corpo);
-		verificarAssinatura(resposta, AgendaContrato.OPT_IN, id);
+		var resposta = agenda.autorizar(id, hmac.assinar(CentralHttpContrato.OPT_IN, id, corpo), corpo);
+		verificarAssinatura(resposta, CentralHttpContrato.OPT_IN, id);
 		return resposta;
 	}
 
@@ -118,30 +118,30 @@ class BackendApplicationTests {
 		UUID id = UUID.randomUUID();
 		byte[] identificacao = json.writeValueAsBytes(new SolicitacaoOptIn("BEN-001", convenio));
 		var resposta = agenda.consultarAgenda("BEN-001", convenio, id,
-				hmac.assinar(AgendaContrato.AGENDA, id, identificacao));
-		verificarAssinatura(resposta, AgendaContrato.AGENDA, id);
+				hmac.assinar(CentralHttpContrato.AGENDA, id, identificacao));
+		verificarAssinatura(resposta, CentralHttpContrato.AGENDA, id);
 		return resposta;
 	}
 
 	private void verificarAssinatura(ResponseEntity<byte[]> resposta, String operacao, UUID id) {
-		String contexto = AgendaContrato.contextoResposta(operacao, resposta.getStatusCode().value());
+		String contexto = CentralHttpContrato.contextoResposta(operacao, resposta.getStatusCode().value());
 		assertThat(hmac.verificar(contexto, id, resposta.getBody(),
-				resposta.getHeaders().getFirst(PortabilidadeContrato.ASSINATURA))).isTrue();
+				resposta.getHeaders().getFirst(CentralHttpContrato.ASSINATURA))).isTrue();
 	}
 
 	@Test
 	void registraEConsultaProtocoloPersistido() {
 		ResponseEntity<?> resposta = (ResponseEntity<?>) central.registrar(Falha.REJEICAO).getResult();
-		Situacao situacao = (Situacao) resposta.getBody();
+		Resultado situacao = (Resultado) resposta.getBody();
 		UUID protocolo = situacao.protocolo();
 
 		assertThat(resposta.getStatusCode().value()).isEqualTo(202);
-		assertThat(situacao.status()).isEqualTo(Status.PENDENTE);
+		assertThat(situacao.status()).isEqualTo(Situacao.PENDENTE);
 		assertThat(jdbc.sql("SELECT status_final FROM portabilidades WHERE protocolo = :protocolo")
 				.param("protocolo", protocolo.toString())
 				.query(String.class)
 				.single()).isEqualTo("REJEITADA");
-		assertThat(central.consultar(protocolo).getBody()).isEqualTo(new Situacao(protocolo, Status.REJEITADA));
+		assertThat(central.consultar(protocolo).getBody()).isEqualTo(new Resultado(protocolo, Situacao.REJEITADA));
 	}
 
 }
