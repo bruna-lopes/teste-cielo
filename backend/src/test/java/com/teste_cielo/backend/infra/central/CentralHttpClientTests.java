@@ -12,7 +12,6 @@ import com.teste_cielo.backend.contrato.AgendaContrato.SolicitacaoOptIn;
 import com.teste_cielo.backend.contrato.CentralHttpContrato;
 import com.teste_cielo.backend.dominio.FalhaAplicacao.Tipo;
 import com.teste_cielo.backend.dominio.FalhaAplicacao;
-import com.teste_cielo.backend.infra.central.AssinaturaCentral;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 class CentralHttpClientTests {
+    private static final byte[] CORPO_ERRO_ENVIO = "{\"mensagem\":\"Solicitação recusada.\"}".getBytes(StandardCharsets.UTF_8);
     private final AssinaturaCentral hmac = new AssinaturaCentral("segredo-teste");
     private HttpServer servidor;
     private CentralHttpClient cliente;
@@ -71,6 +71,64 @@ class CentralHttpClientTests {
         assertThatThrownBy(() -> cliente.consultarAgenda("BEN-001", "CONV-A"))
                 .isInstanceOfSatisfying(FalhaAplicacao.class,
                         erro -> assertThat(erro.tipo()).isEqualTo(Tipo.ACESSO_NEGADO));
+    }
+
+    @Test
+    void trataErroDeEnvioSemAssinaturaComoRespostaInvalida() {
+        responderEnvio(403, null);
+
+        assertThatThrownBy(() -> cliente.enviar(UUID.randomUUID(), new byte[0]))
+                .isInstanceOfSatisfying(FalhaAplicacao.class, erro -> {
+                    assertThat(erro.tipo()).isEqualTo(Tipo.RESPOSTA_INVALIDA_DA_CENTRAL);
+                    assertThat(erro.codigoIntegracao()).isEqualTo(502);
+                });
+    }
+
+    @Test
+    void rejeitaAssinaturaDeEnvioQueNaoCorrespondeAoStatus() {
+        UUID chave = UUID.randomUUID();
+        responderEnvio(409, assinarErroEnvio(422, chave));
+
+        assertThatThrownBy(() -> cliente.enviar(chave, new byte[0]))
+                .isInstanceOfSatisfying(FalhaAplicacao.class,
+                        erro -> assertThat(erro.tipo()).isEqualTo(Tipo.RESPOSTA_INVALIDA_DA_CENTRAL));
+    }
+
+    @Test
+    void rejeitaAssinaturaDeEnvioQueNaoCorrespondeAChave() {
+        responderEnvio(409, assinarErroEnvio(409, UUID.randomUUID()));
+
+        assertThatThrownBy(() -> cliente.enviar(UUID.randomUUID(), new byte[0]))
+                .isInstanceOfSatisfying(FalhaAplicacao.class,
+                        erro -> assertThat(erro.tipo()).isEqualTo(Tipo.RESPOSTA_INVALIDA_DA_CENTRAL));
+    }
+
+    @Test
+    void mapeiaErroDeEnvioComAssinaturaValida() {
+        UUID chave = UUID.randomUUID();
+        responderEnvio(409, assinarErroEnvio(409, chave));
+
+        assertThatThrownBy(() -> cliente.enviar(chave, new byte[0]))
+                .isInstanceOfSatisfying(FalhaAplicacao.class, erro -> {
+                    assertThat(erro.tipo()).isEqualTo(Tipo.CONFLITO);
+                    assertThat(erro.codigoIntegracao()).isEqualTo(409);
+                });
+    }
+
+    private String assinarErroEnvio(int status, UUID chave) {
+        return hmac.assinar(CentralHttpContrato.contextoResposta(CentralHttpContrato.ENVIO, status), chave, CORPO_ERRO_ENVIO);
+    }
+
+    private void responderEnvio(int status, String assinatura) {
+        servidor.createContext(CentralHttpContrato.OPERACOES, troca -> {
+            try (troca) {
+                troca.getRequestBody().readAllBytes();
+                if (assinatura != null) troca.getResponseHeaders().set(CentralHttpContrato.ASSINATURA, assinatura);
+                troca.getResponseHeaders().set("Content-Type", "application/json");
+                troca.sendResponseHeaders(status, CORPO_ERRO_ENVIO.length);
+                troca.getResponseBody().write(CORPO_ERRO_ENVIO);
+            }
+        });
     }
 
     private void responder(String caminho, String operacao, int status, String assinado, String enviado) {

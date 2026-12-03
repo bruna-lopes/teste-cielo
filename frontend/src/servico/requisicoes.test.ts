@@ -84,14 +84,14 @@ describe('serviços do frontend', () => {
 
   it('propaga cancelamento e identidade às consultas do histórico', async () => {
     const { signal } = new AbortController()
-    fetchApi.mockResolvedValueOnce(Response.json([]))
+    fetchApi.mockResolvedValueOnce(Response.json({ operacoes: [], proximoCursor: null, emAndamento: false, versaoAgenda: 0 }))
       .mockResolvedValueOnce(Response.json({ id: 'operação/1' }))
 
-    await listarOperacoes('token-teste', signal)
+    await listarOperacoes('token-teste', 10, 'CONV-A', '123', signal)
     await consultarOperacao('token-teste', 'operação/1', signal)
 
     const [[lista, opcoesLista], [detalhe, opcoesDetalhe]] = fetchApi.mock.calls
-    expect(lista).toBe('/api/portabilidades')
+    expect(lista).toBe('/api/portabilidades?limite=10&convenioId=CONV-A&cursor=123')
     expect(detalhe).toBe('/api/portabilidades/opera%C3%A7%C3%A3o%2F1')
     for (const opcoes of [opcoesLista, opcoesDetalhe]) {
       expect(opcoes?.signal).toBe(signal)

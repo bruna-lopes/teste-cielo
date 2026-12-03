@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useOperacoes } from '../../hooks/useOperacoes'
 import { usePortabilidade } from '../../hooks/usePortabilidade'
 import type { Sessao } from '../../servico/sessao'
 import { Agenda } from '../Agenda/Agenda'
@@ -20,11 +21,22 @@ type Props = {
 export function Painel({ sessao, trocarBeneficiario, trocando, erroAcesso }: Props) {
   const [aba, setAba] = useState<Aba>('nova')
   const dados = usePortabilidade(sessao)
+  const operacoes = useOperacoes(sessao.token, {
+    atualizacao: dados.atualizacaoOperacoes,
+    convenio: dados.convenio,
+    mostrarHistorico: aba === 'historico',
+    aoMudarAgenda: dados.invalidarAgenda,
+  })
   const bloqueado = dados.enviando || trocando
+
+  function selecionarAba(novaAba: Aba) {
+    if (novaAba !== aba) operacoes.irParaPrimeira()
+    setAba(novaAba)
+  }
 
   return (
     <div className={estilos.layout}>
-      <Navegacao aba={aba} selecionarAba={setAba} />
+      <Navegacao aba={aba} selecionarAba={selecionarAba} />
       <main className={estilos.conteudo}>
         <header className={estilos.cabecalho}>
           <h1>{aba === 'nova' ? 'Nova portabilidade' : 'Histórico'}</h1>
@@ -33,7 +45,7 @@ export function Painel({ sessao, trocarBeneficiario, trocando, erroAcesso }: Pro
         {erroAcesso && <Mensagem variante="erro" role="alert">{erroAcesso}</Mensagem>}
 
         {aba === 'historico' ? (
-          <Operacoes token={sessao.token} mostrarLista atualizacao={dados.atualizacaoOperacoes} />
+          <Operacoes mostrarLista dados={operacoes} />
         ) : (
           <>
             <Autorizacao
@@ -57,17 +69,17 @@ export function Painel({ sessao, trocarBeneficiario, trocando, erroAcesso }: Pro
                   selecionadas={dados.selecionadas}
                   totalElegiveis={dados.elegiveis.length}
                   todasSelecionadas={dados.todasSelecionadas}
-                  bloqueada={bloqueado}
+                  bloqueada={bloqueado || dados.carregando}
                   alterarSelecao={dados.alterarSelecao}
                   alterarTodas={dados.alterarTodas}
                 />
-                <Operacoes token={sessao.token} atualizacao={dados.atualizacaoOperacoes} />
+                <Operacoes dados={operacoes} />
               </div>
               <ContaRecebimento
                 quantidadeParcelas={dados.selecionadas.length}
                 totalCentavos={dados.totalCentavos}
                 enviando={dados.enviando}
-                bloqueada={bloqueado}
+                bloqueada={bloqueado || dados.carregando}
                 erro={dados.erroEnvio}
                 limparErro={dados.limparErroEnvio}
                 enviar={dados.enviar}

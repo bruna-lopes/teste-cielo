@@ -1,6 +1,7 @@
 import { dataHora } from '../../formatacao'
-import { useOperacoes } from '../../hooks/useOperacoes'
+import type { useOperacoes } from '../../hooks/useOperacoes'
 import type { StatusOperacao } from '../../servico/portabilidade'
+import { Botao } from '../ui/Botao'
 import { CampoSelecao } from '../ui/Campo'
 import { Cartao } from '../ui/Cartao'
 import { Mensagem } from '../ui/Mensagem'
@@ -11,18 +12,18 @@ import estilos from './Operacoes.module.css'
 const estados: Record<StatusOperacao, { rotulo: string; variante: VarianteStatus }> = {
   ENVIANDO: { rotulo: 'Aguardando protocolo', variante: 'pendente' },
   PENDENTE: { rotulo: 'Pendente', variante: 'pendente' },
+  EM_RECONCILIACAO: { rotulo: 'Em reconciliação', variante: 'pendente' },
   CONFIRMADA: { rotulo: 'Confirmada', variante: 'positivo' },
   REJEITADA: { rotulo: 'Rejeitada', variante: 'erro' },
 }
 
 type Props = {
-  token: string
   mostrarLista?: boolean
-  atualizacao: number
+  dados: ReturnType<typeof useOperacoes>
 }
 
-export function Operacoes({ token, mostrarLista, atualizacao }: Props) {
-  const { lista, detalhe, idSelecionado, selecionar, erro } = useOperacoes(token, atualizacao)
+export function Operacoes({ mostrarLista, dados }: Props) {
+  const { lista, detalhe, idSelecionado, selecionar, erro, numeroPagina, temProxima, irParaAnterior, irParaProxima } = dados
 
   return (
     <Cartao titulo={mostrarLista ? 'Operações registradas' : 'Última operação'}>
@@ -40,6 +41,13 @@ export function Operacoes({ token, mostrarLista, atualizacao }: Props) {
             ))}
           </CampoSelecao>
         </div>
+      )}
+      {mostrarLista && (numeroPagina > 1 || temProxima) && (
+        <nav className={estilos.paginacao} aria-label="Páginas do histórico">
+          <Botao variante="secundario" disabled={numeroPagina === 1} onClick={irParaAnterior}>Anterior</Botao>
+          <span aria-live="polite">Página {numeroPagina}</span>
+          <Botao variante="secundario" disabled={!temProxima} onClick={irParaProxima}>Próxima</Botao>
+        </nav>
       )}
       {detalhe && (
         <>

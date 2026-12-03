@@ -153,8 +153,11 @@ O opt-in e a agenda usam `X-Central-Request-Id` para vincular cada resposta à
 sua requisição. O HMAC-SHA256 cobre o contexto da operação e o corpo do opt-in.
 Na consulta da agenda, cobre o JSON com beneficiário e convênio obtidos da URL.
 As respostas dessas rotas incluem o status HTTP e o corpo no cálculo da assinatura.
-No fluxo de portabilidade, o envio e o recibo usam a chave de idempotência, e a
-consulta de status usa o protocolo. `X-Central-Signature` carrega a assinatura.
+No fluxo de portabilidade, o envio, o recibo e os erros do envio usam a chave de
+idempotência. Para os erros, o contexto da assinatura é `<status HTTP> POST
+/mock/central-convenios/operacoes-portabilidade` e a assinatura inclui o corpo
+da resposta. Se a API não validar a assinatura, o envio continua em recuperação.
+A consulta de status usa o protocolo. `X-Central-Signature` carrega a assinatura.
 Para substituir o segredo local de demonstração, configure o mesmo
 `CENTRAL_HMAC_SECRET` nos dois serviços.
 
@@ -162,21 +165,36 @@ Para substituir o segredo local de demonstração, configure o mesmo
 
 ```powershell
 $api = 'http://localhost:8080/api'
-Invoke-RestMethod -Uri "$api/portabilidades" -Headers $auth
+Invoke-RestMethod -Uri "$api/portabilidades?limite=10&convenioId=CONV-A" -Headers $auth
 Invoke-RestMethod -Uri "$api/portabilidades/$chave" -Headers $auth
 ```
+
+A listagem devolve até `limite` operações, da mais recente à mais antiga.
+O limite padrão é 10 e o máximo é 50. Para obter a próxima página, envie
+`proximoCursor` como `cursor` na consulta seguinte. `emAndamento` considera
+todas as operações do beneficiário. `versaoAgenda` acompanha mudanças no
+convênio informado em `convenioId`.
 
 O detalhe usa o ID local, que é a chave de idempotência do POST, e mostra o
 protocolo da Central, o status, a conta atualizada com o número mascarado e os
 eventos em ordem. Operações sem recibo aparecem como `ENVIANDO` enquanto o
 backend tenta recuperar o protocolo. O agendamento de envio fica no SQLite e
-é retomado após reiniciar o backend. Rejeições definitivas do envio são
+é retomado após reiniciar o backend. Se o protocolo não chegar em 15 minutos
+após o registro, a operação passa para **Em reconciliação**. O backend repete o
+envio a cada 15 minutos com a mesma chave de idempotência e mantém as parcelas
+reservadas. Ao recuperar o protocolo, a operação volta para **Pendente** e
+inicia um novo prazo de acompanhamento. Rejeições definitivas do envio são
 registradas no histórico e liberam as parcelas.
 
 Para operações que já têm protocolo, o backend agenda a próxima consulta no
 SQLite. O intervalo cresce de 2 até 60 segundos. Em respostas pendentes,
 `Retry-After` pode adiar a próxima tentativa. Se a Central estiver offline, o
-job mantém o estado pendente e registra a falha. Reiniciar o backend preserva
+job mantém a operação pendente e registra a falha. Após 15 minutos do recebimento
+do protocolo sem conclusão, a operação passa para **Em reconciliação**. Nessa
+etapa, o backend consulta a Central a cada 15 minutos, ou mais tarde se indicado
+pelo `Retry-After`, e mantém as parcelas reservadas até receber o resultado.
+Nos dois fluxos, os tempos são configuráveis por `portabilidade.poll.prazo-reconciliacao-ms` e
+`portabilidade.poll.intervalo-reconciliacao-ms`. Reiniciar o backend preserva
 o agendamento.
 
 Para configurar a Central para rejeitar novas operações, use

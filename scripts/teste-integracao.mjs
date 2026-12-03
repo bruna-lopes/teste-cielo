@@ -209,7 +209,9 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
     assert.equal(consultarBanco(ambiente, 'backend', 'SELECT protocolo FROM solicitacoes_portabilidade').length, 1)
     await api('/portabilidades', { status: 409, corpo: pedido('CONV-A', 'P-101'), chave })
     await api('/portabilidades', { status: 409, corpo: solicitacao, chave: randomUUID() })
-    assert.deepEqual(await api('/portabilidades', { status: 200, token: tokenB }), [])
+    assert.deepEqual(await api('/portabilidades?convenioId=CONV-A', { status: 200, token: tokenB }), {
+      operacoes: [], proximoCursor: null, emAndamento: false, versaoAgenda: 0,
+    })
     await api(`/portabilidades/${chave}`, { status: 404, token: tokenB })
     await api('/portabilidades', {
       status: 404, token: tokenB, corpo: { ...pedido('CONV-A', 'P-201'), beneficiarioId: 'BEN-002' }, chave,
@@ -256,6 +258,20 @@ test('fluxo de portabilidade com Central e SQLite reais', { timeout: 180_000 }, 
     assert.deepEqual(consultarBanco(ambiente, 'backend', `
       SELECT parcela_id, banco, conta FROM parcelas_portabilidade WHERE conta IS NOT NULL ORDER BY parcela_id
     `), [{ parcela_id: 'P-101', banco: '001', conta: '56789-0' }, { parcela_id: 'P-102', banco: '001', conta: '56789-0' }])
-    assert.equal((await api('/portabilidades', { status: 200 })).length, 2)
+    const historico = await api('/portabilidades?convenioId=CONV-B', { status: 200 })
+    assert.deepEqual(historico.operacoes.map(({ id }) => id), [idRejeitada, chave])
+    assert.equal(historico.proximoCursor, null)
+    assert.equal(historico.emAndamento, false)
+    assert.ok(Number.isSafeInteger(historico.versaoAgenda) && historico.versaoAgenda > 0)
+
+    const rotaPaginada = '/portabilidades?limite=1&convenioId=CONV-B'
+    const primeira = await api(rotaPaginada, { status: 200 })
+    assert.deepEqual(primeira.operacoes, [historico.operacoes[0]])
+    assert.equal(typeof primeira.proximoCursor, 'string')
+    assert.ok(primeira.proximoCursor.length > 0)
+
+    const segunda = await api(`${rotaPaginada}&cursor=${encodeURIComponent(primeira.proximoCursor)}`, { status: 200 })
+    assert.deepEqual(segunda.operacoes, [historico.operacoes[1]])
+    assert.equal(segunda.proximoCursor, null)
   })
 })

@@ -17,11 +17,11 @@ export function registrarAutorizacao(token: string, identificacao: Identificacao
   return requisitar<{ id: string }>('/api/autorizacoes', enviarJson(identificacao), token)
 }
 
-export function consultarAgenda(token: string, { beneficiarioId, convenioId }: IdentificacaoAgenda) {
+export function consultarAgenda(token: string, { beneficiarioId, convenioId }: IdentificacaoAgenda, signal?: AbortSignal) {
   const parametros = new URLSearchParams({ convenioId })
   return requisitar<Parcela[]>(
     `/api/beneficiarios/${encodeURIComponent(beneficiarioId)}/agenda?${parametros}`,
-    undefined,
+    { signal },
     token,
   )
 }

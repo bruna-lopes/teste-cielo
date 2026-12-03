@@ -1,13 +1,12 @@
 package com.teste_cielo.backend.controller;
 
 import java.security.Principal;
-import java.util.List;
 import java.util.UUID;
 
 import com.teste_cielo.backend.contrato.CentralHttpContrato;
 import com.teste_cielo.backend.contrato.PortabilidadeContrato.Detalhe;
 import com.teste_cielo.backend.contrato.PortabilidadeContrato.Recibo;
-import com.teste_cielo.backend.contrato.PortabilidadeContrato.Resumo;
+import com.teste_cielo.backend.contrato.PortabilidadeContrato.PaginaOperacoes;
 import com.teste_cielo.backend.contrato.PortabilidadeContrato.Solicitacao;
 import com.teste_cielo.backend.service.PortabilidadeService;
 
@@ -19,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -38,8 +38,11 @@ public class PortabilidadeController {
     }
 
     @GetMapping
-    public List<Resumo> listar(Principal usuario) {
-        return portabilidades.listar(usuario.getName());
+    public PaginaOperacoes listar(Principal usuario,
+            @RequestParam(name = "convenioId", required = false) String convenio,
+            @RequestParam(name = "cursor", required = false) Long cursor,
+            @RequestParam(name = "limite", defaultValue = "10") int limite) {
+        return portabilidades.listar(usuario.getName(), convenio, cursor, limite);
     }
 
     @GetMapping("/{id}")

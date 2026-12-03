@@ -23,6 +23,8 @@ public final class PortabilidadeContrato {
     public record Resumo(UUID id, String protocolo, String status, String motivoRejeicao,
                          String beneficiarioId, String convenioId) {}
 
+    public record PaginaOperacoes(List<Resumo> operacoes, String proximoCursor, boolean emAndamento, long versaoAgenda) {}
+
     public record Evento(long id, Instant ocorridoEm, String tipo, String detalhe) {}
 
     public record Detalhe(UUID id, String protocolo, String status, String motivoRejeicao, String contaAtualizada,

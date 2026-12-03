@@ -109,10 +109,18 @@ public class CentralHttpClient implements CentralConvenios {
 
     @Override
     public Recibo enviar(UUID chave, byte[] corpo) {
-        var resposta = chamar(http -> http.post().uri(CentralHttpContrato.OPERACOES).contentType(MediaType.APPLICATION_JSON)
-                .header(CentralHttpContrato.IDEMPOTENCIA, chave.toString())
-                .header(CentralHttpContrato.ASSINATURA, hmac.assinar(CentralHttpContrato.ENVIO, chave, corpo))
-                .body(corpo).retrieve().toEntity(byte[].class));
+        var resposta = chamar(http -> {
+            var retorno = http.post().uri(CentralHttpContrato.OPERACOES).contentType(MediaType.APPLICATION_JSON)
+                    .header(CentralHttpContrato.IDEMPOTENCIA, chave.toString())
+                    .header(CentralHttpContrato.ASSINATURA, hmac.assinar(CentralHttpContrato.ENVIO, chave, corpo))
+                    .body(corpo).retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {}).toEntity(byte[].class);
+            if (retorno.getStatusCode().isError()) {
+                int status = retorno.getStatusCode().value();
+                verificarResposta(retorno, CentralHttpContrato.contextoResposta(CentralHttpContrato.ENVIO, status), chave);
+                throw falha(statusDaCentral(status), "A Central não pôde atender à solicitação.");
+            }
+            return retorno;
+        });
         Recibo recibo = lerRespostaAssinada(resposta, HttpStatus.ACCEPTED, CentralHttpContrato.ACEITE, chave, Recibo.class);
         if (recibo == null || recibo.protocolo() == null || !"PENDENTE".equals(recibo.status())) {
             throw falha(HttpStatus.BAD_GATEWAY, "Recibo inválido.");

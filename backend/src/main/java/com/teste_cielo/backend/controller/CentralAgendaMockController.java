@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -62,15 +63,20 @@ public class CentralAgendaMockController {
         if (!hmac.verificar(CentralHttpContrato.ENVIO, chave, corpo, assinatura)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Assinatura inválida.");
         }
-        Solicitacao pedido;
+        CentralSimuladaService.RegistroPortabilidade registro;
         try {
-            pedido = json.readValue(corpo, Solicitacao.class);
+            Solicitacao pedido = json.readValue(corpo, Solicitacao.class);
+            registro = central.registrarPortabilidade(chave, pedido);
         } catch (JacksonException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Solicitação inválida.", e);
+            return CompletableFuture.completedFuture(respostaAssinada(CentralHttpContrato.ENVIO, chave,
+                    HttpStatus.BAD_REQUEST, Map.of("mensagem", "Solicitação inválida.")));
+        } catch (FalhaAplicacao e) {
+            return CompletableFuture.completedFuture(respostaAssinada(CentralHttpContrato.ENVIO, chave,
+                    FalhasHttp.status(e.tipo()), Map.of("mensagem", e.getMessage())));
         }
-        var registro = central.registrarPortabilidade(chave, pedido);
         if (registro.gravada() && perderPrimeiraResposta) {
-            return CompletableFuture.completedFuture(ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build());
+            return CompletableFuture.completedFuture(respostaAssinada(CentralHttpContrato.ENVIO, chave,
+                    HttpStatus.GATEWAY_TIMEOUT, Map.of("mensagem", "Tempo limite de resposta da Central excedido.")));
         }
         byte[] recibo = json.writeValueAsBytes(registro.recibo());
         var resposta = ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON)
@@ -140,9 +146,13 @@ public class CentralAgendaMockController {
         } catch (ResponseStatusException e) {
             resposta = ResponseEntity.status(e.getStatusCode()).body(Map.of("mensagem", e.getReason()));
         }
-        byte[] corpo = json.writeValueAsBytes(resposta.getBody());
-        String contexto = CentralHttpContrato.contextoResposta(operacao, resposta.getStatusCode().value());
-        return ResponseEntity.status(resposta.getStatusCode()).contentType(MediaType.APPLICATION_JSON)
+        return respostaAssinada(operacao, id, resposta.getStatusCode(), resposta.getBody());
+    }
+
+    private ResponseEntity<byte[]> respostaAssinada(String operacao, UUID id, HttpStatusCode status, Object conteudo) {
+        byte[] corpo = json.writeValueAsBytes(conteudo);
+        String contexto = CentralHttpContrato.contextoResposta(operacao, status.value());
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
                 .header(CentralHttpContrato.ASSINATURA, hmac.assinar(contexto, id, corpo))
                 .body(corpo);
     }
