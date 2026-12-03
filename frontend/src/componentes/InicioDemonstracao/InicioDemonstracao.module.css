@@ -1,0 +1,17 @@
+.inicio {
+  width: min(100%, 30rem);
+  padding: clamp(20px, 3vw, 48px);
+  margin: 3rem auto;
+}
+
+@media (max-width: 1250px) {
+  .inicio {
+    padding: 24px;
+  }
+}
+
+@media (max-width: 680px) {
+  .inicio {
+    padding: 18px 14px;
+  }
+}

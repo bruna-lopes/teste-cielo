@@ -28,7 +28,7 @@ export function enviarJson(corpo: unknown, headers?: HeadersInit): RequestInit {
 
 const mensagens: Partial<Record<number, string>> = {
   400: 'Confira os dados do formulário.',
-  401: 'Token de acesso inválido.',
+  401: 'A sessão de demonstração expirou. Atualize a página.',
   403: 'Registre a autorização deste beneficiário para o convênio selecionado.',
   404: 'Beneficiário ou convênio não encontrado. Para testar o Convênio A, use BEN-001 ou BEN-002.',
   409: 'A solicitação conflita com outra operação. Confira as parcelas e o histórico.',
