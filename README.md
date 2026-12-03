@@ -9,8 +9,7 @@ de demonstração são fictícios.
 ## Executar a partir de um clone
 
 Instale Git, JDK 25 e Node.js 24 atualizado (24.15 ou posterior na linha 24).
-O Maven Wrapper e o npm baixam as dependências
-na primeira execução. O SQLite vem com o driver Java, e o Flyway cria as tabelas
+O SQLite vem com o driver Java, e o Flyway cria as tabelas
 automaticamente. Para configurar o Java no Windows, veja o
 [README do backend](backend/README.md).
 
@@ -19,7 +18,21 @@ git clone https://github.com/bruna-lopes/teste-cielo.git
 cd teste-cielo
 ```
 
-Abra três terminais na raiz do projeto. Compile o JAR uma vez no primeiro
+### Backend no IntelliJ IDEA
+
+1. No IntelliJ IDEA, vá em **File > Open**, selecione a pasta `backend` do clone
+   e importe o projeto Maven pelo `pom.xml`.
+2. Em **File > Project Structure > Project**, selecione o JDK 25 em **SDK**.
+   Aguarde o IntelliJ importar as dependências do Maven.
+3. No seletor de configurações de execução, escolha **Central simulada** e
+   clique em **Run**. Ela usa o perfil `central` e a porta `8081`.
+4. Com a Central em execução, selecione **API - Demo** e clique em **Run**.
+   A API usa o perfil `demo` e a porta `8080`.
+5. Com os dois serviços ativos, siga os passos em [Frontend](#frontend).
+
+### Backend pelo terminal
+
+Abra dois terminais na raiz do projeto. Compile o JAR uma vez no primeiro
 terminal e aguarde o build antes de iniciar a Central.
 
 **Terminal 1 — API**
@@ -39,11 +52,14 @@ java -jar target/backend-0.0.1-SNAPSHOT.jar --spring.profiles.active=central
 
 Em Linux ou macOS, use `sh ./mvnw` no lugar de `.\mvnw.cmd`.
 
-**Terminal 3 — frontend**
+### Frontend
+
+Com a API e a Central em execução, abra um terminal na raiz do clone. Entre
+em `frontend` e instale as dependências com `npm install` antes de iniciar o Vite.
 
 ```powershell
 cd frontend
-npm.cmd ci
+npm.cmd install
 npm.cmd run dev
 ```
 
@@ -63,7 +79,8 @@ No Linux e no macOS, use `npm` no lugar de `npm.cmd`.
 3. Clique em **Consultar agenda** para conferir que as parcelas confirmadas
    aparecem como portadas. Em **Histórico**, selecione uma operação para ver
    seus eventos.
-4. Use `Ctrl+C` em cada terminal para parar os serviços. Os arquivos locais
+4. Para parar os serviços, use `Ctrl+C` nos terminais e **Stop** nas execuções
+   do IntelliJ. Os arquivos locais
    `backend/portabilidade-demo.db` e `backend/central.db` preservam os dados.
 
 Para repetir a demonstração, selecione `BEN-002` no campo **Beneficiário** e
